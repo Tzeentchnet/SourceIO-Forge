@@ -157,10 +157,11 @@ Upstream reports that Blender crashes when custom normals are set on triangles
 that repeat a vertex. A small test on 5.2.2 did not crash, but the importers now
 skip such triangles in GoldSrc models anyway.
 
-## 5. What to know before merging
+## 5. What changes for users
 
 - Re-importing Source 1 assets can change how they look: detail textures (T1, T2),
   additive materials (T4), GoldSrc lights (L1–L4) and flex drivers (M1).
 - Scripts that relied on GoldSrc v4 and v6 always importing animations now need
   "Load animations" (`import_animations`).
-- The version number has not been changed.
+- The fixes were released as 5.16.3, before the installed-game checks were
+  repeated.

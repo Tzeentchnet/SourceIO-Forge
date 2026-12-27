@@ -10,7 +10,9 @@ The open work, in the order it is worth doing. It was rebuilt from the
 Remove a task when it is finished or rejected; Git keeps the history. A new task
 states what the user gains and what proves it is done.
 
-## 1. Before the next release
+## 1. First
+
+5.16.3 was released with the audit fixes before these were done.
 
 - [ ] **Run the installed-game gates on the audit fixes.** The audit machine had
       no games, and the fixes change how lights, materials, faces and animations
