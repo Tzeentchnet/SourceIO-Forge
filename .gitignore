@@ -71,6 +71,7 @@ instance/
 !/docs/formats.md
 !/docs/development.md
 !/docs/fork-changes.md
+!/docs/images/
 
 # PyBuilder
 target/

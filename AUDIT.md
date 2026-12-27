@@ -36,11 +36,16 @@ The green "before" column is the main lesson: the existing tests did not cover
 any of the defects below. The new test files were also run against the original
 code: each one fails there, or cannot load because it uses a new helper.
 
-**Not checked:** no Source or Source 2 game and no SDK is installed on the audit
-machine, so the installed-game gates in [plan.md](plan.md) and the official
-compiler round trips were not repeated. No available model contains flex rules,
-so M1 and M2 rest on Valve's evaluator and on synthetic models. macOS was only
-inspected statically.
+**Not checked:** the installed-game gates in [plan.md](plan.md) and the official
+compiler round trips were not repeated, and M1 and M2 rest on Valve's evaluator
+and on synthetic models. macOS was only inspected statically.
+
+**Correction, 2026-12-27:** this section used to say that no game or SDK was
+installed on the audit machine and that no available model contained flex rules.
+Both were wrong: Team Fortress 2, Counter-Strike 2, Dota 2 and Source SDK Base
+2013 are installed, and their characters have flexes. A first set of 18 assets
+from them has since been imported with the released code, see
+[plan.md](plan.md#installed-game-evidence). The full gates are still open.
 
 ## 2. Fixed
 

@@ -14,14 +14,17 @@ states what the user gains and what proves it is done.
 
 5.16.3 was released with the audit fixes before these were done.
 
-- [ ] **Run the installed-game gates on the audit fixes.** The audit machine had
-      no games, and the fixes change how lights, materials, faces and animations
-      look.
+- [ ] **Run the installed-game gates on the audit fixes.** The audit skipped them,
+      and the fixes change how lights, materials, faces and animations look. A
+      first 18 assets import without warnings, see [plan.md](plan.md); the full
+      corpus and the visual comparison with the games are open.
   - Do: run `tests/e2e/run_game_imports.py` for Team Fortress 2, Source SDK Base
     2013 and Counter-Strike 2.
   - Look at: a TF2 character's flex sliders (M1), a model and a map surface with
     `$detail` (T1, T2), an `$additive` material (T4), and a GoldSrc map and model
-    from Half-Life (L1–L5, M5).
+    from Half-Life (L1–L5, M5). The open mouth of the high-quality TF2 Heavy
+    (`models/player/hwm/heavy.mdl`) is black, with no visible teeth: compare it
+    with the game.
   - Done when: the results match [plan.md](plan.md) or each difference is
     explained by an audit finding.
 - [ ] **Make the macOS package load on supported systems** (O1). The library
@@ -61,6 +64,15 @@ states what the user gains and what proves it is done.
 - [ ] **Prefer a VPK archive beside the imported file** over other mounted games
       (upstream [#488](https://github.com/REDxEYE/SourceIO/pull/488)).
   - File: `_ordered_children` in `library/shared/content_manager/manager.py`.
+- [ ] **Apply object tints to Dota 2 world materials.** Cliffs, stairs, paths and
+      statues on the `dota` map are white, because their textures are pale and the
+      map stores the colour per object. The importer keeps that colour in the
+      `TINT` attribute or the object colour, but the `global_lit_simple` material
+      does not use either.
+  - File: `blender_bindings/material_loader/shaders/source2_shaders/global_lit_simple.py`.
+  - Also find out why the light-shaft planes on that map are opaque white.
+  - Done when: both bases of the `dota` map have the colours they have in the
+    game.
 - [ ] **Import the remaining CS2 entities**: `env_particle_glow`,
       `hostage_entity`, `point_perfcapture` and the team-introduction entities.
 - [ ] **Find weapon viewmodel clips** reached through AnimGraph
@@ -123,6 +135,9 @@ that the imported counts are identical.
 
 - [ ] Remove the unused `library/utils/datamodel_.py`, leftover debug prints,
       repeated keys in the entity tables and unused imports (O11).
+- [ ] Keep `run_game_imports.py --save-dir` from adding `preview_` material spheres
+      to saved models and maps. They belong only to material imports
+      (`save_review_copy`).
 - [ ] Turn the 43 `TODO` and `FIXME` comments into tasks here, or delete them.
 
 ## Parked

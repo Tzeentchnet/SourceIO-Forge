@@ -9,10 +9,11 @@ Targets: **Blender 5.2.2 LTS** as the minimum/baseline and **Blender 5.3.0**
 as an additional compatibility gate. Blender 4.x compatibility is
 intentionally not maintained.
 
-Last reconciled: **2026-12-26**, for the automated baseline only. No games or
-SDKs were installed for that run, so the installed-game and official-tool
+Last reconciled: **2026-12-26**, for the automated baseline only. The
+installed-game and official-tool gates were not repeated in that run, so their
 evidence below dates from 2026-11-15 and earlier, before the fixes in the
-[December 2026 audit](AUDIT.md).
+[December 2026 audit](AUDIT.md). The one exception is the
+[partial check of 2026-12-27](#installed-game-evidence).
 
 ## Automated baseline
 
@@ -82,6 +83,17 @@ The Windows package contains both assets while retaining extension ID
 
 These results prove the tested corpora, not complete support for every asset in
 each game.
+
+**Partial check after the audit fixes, 2026-12-27** (5.16.3, Blender 5.2.2,
+`run_game_imports.py`): 18 of 18 assets pass with no known, warning or failed
+result. It does not replace the gates above.
+
+| Profile | Imported |
+|---|---|
+| Team Fortress 2 | High-quality Heavy (904 animations, 653 flex drivers), minigun, level 3 sentry gun; `ctf_2fort` with 2,320/2,320 placeholders |
+| Half-Life 2 (Source SDK Base 2013 Singleplayer) | Alyx (1,399 animations, 102 flex drivers) and Dog (134 animations) |
+| Counter-Strike 2 | SAS and Phoenix agents with 47 graph clips each, M4A4, AK-47; `de_dust2` with 698/698 placeholders |
+| Dota 2 | Juggernaut (150 animations) and his five default items; `dota` with 5,313/5,313 placeholders |
 
 ### Half-Life 2 beta archive evidence
 

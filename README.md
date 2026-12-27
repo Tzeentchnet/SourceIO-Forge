@@ -13,6 +13,10 @@ This repository is the Blender 5.2+ SourceIO Forge fork of
 the upstream add-on. The linked Discord server is also maintained by the
 upstream project.
 
+![Counter-Strike 2's de_dust2 seen from above in Blender, with its buildings, props, palm trees and sunlight](docs/images/cs2-de-dust2.jpg)
+
+*Counter-Strike 2's `de_dust2`, imported with its materials, props, sun and sky.*
+
 > [!NOTE]
 > **Validated Source 1 beta assets are supported.** This includes embedded
 > geometry and armatures, legacy model physics and materials, beta shader
@@ -32,6 +36,29 @@ upstream project.
 - Author and optionally compile static assets for CS2 Workshop Tools and Source
   1 toolchains, including Source 1 collision meshes and LODs.
 - Use the same workflows from Blender's UI, drag and drop, or the command line.
+
+## Examples
+
+| Source 2 | Source 1 |
+|---|---|
+| ![Bombsite B of de_dust2 at eye level, with crates, barrels and a palm tree](docs/images/cs2-de-dust2-b-site.jpg) | ![The red fort and covered bridge of ctf_2fort under a clear sky](docs/images/tf2-ctf-2fort.jpg) |
+| **Counter-Strike 2:** bombsite B on `de_dust2` | **Team Fortress 2:** the red base on `ctf_2fort` |
+| ![A masked SAS agent holding an M4A4 beside a Phoenix agent holding an AK-47](docs/images/cs2-agents.jpg) | ![The Heavy carrying his minigun next to a level 3 sentry gun](docs/images/tf2-heavy-sentry.jpg) |
+| **Counter-Strike 2:** agents posed with animation-graph clips | **Team Fortress 2:** the Heavy and a level 3 sentry gun |
+| ![Juggernaut in a low stance with his glowing sword, mask and armour](docs/images/dota2-juggernaut.jpg) | ![Alyx standing with her arms crossed next to the robot Dog](docs/images/hl2-alyx-dog.jpg) |
+| **Dota 2:** Juggernaut with his default items | **Half-Life 2:** Alyx and Dog |
+
+Characters with facial flexes get a panel of sliders, with separate left and right
+values where the model has them:
+
+![The Heavy smirking in Blender's 3D viewport beside the SourceIO flex controllers panel](docs/images/flex-controllers.png)
+
+These are Blender 5.2 images of assets from installed games. The poses are frames
+of imported animations. Weapons and hero items are separate models, attached to
+the character's bones by hand. The character images use added studio lights. The
+maps use their imported sun and sky with adjusted brightness. For 2Fort, the
+artificial lights and trigger volumes were hidden, and the brushes that cover the
+sky were made transparent. All game content belongs to Valve.
 
 ## Improvements over upstream
 
