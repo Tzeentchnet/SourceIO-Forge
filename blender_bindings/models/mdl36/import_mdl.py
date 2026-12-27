@@ -1,26 +1,23 @@
 from ..materials import get_model_material_names, resolve_model_material
 import math
 from collections import defaultdict
-from typing import Union
 
 import bpy
 import numpy as np
 from mathutils import Euler, Matrix, Quaternion, Vector
 
-from ..common import create_flex_drivers
 from ...material_loader.material_loader import (
     ShaderRegistry,
     get_or_create_source1_material,
     source1_material_parameters,
 )
-from ..common import merge_meshes, create_eyeballs
+from ..common import create_eyeballs, create_flex_drivers, merge_meshes
 from ...shared.model_container import ModelContainer
 from ...utils.bpy_utils import add_material, edit_armature, ActionCurveFactory
 from ...utils.fast_mesh import FastMesh, set_vertex_weights
 from ....library.models.mdl.structs.header import StudioHDRFlags
 from ....library.models.mdl.materials import get_model_material_for_slot
 from ....library.models.mdl.v36.mdl_file import MdlV36
-from ....library.models.mdl.flex_expressions import *
 from ....library.models.vtx.v6.vtx import Vtx
 from ....library.shared.content_manager import ContentManager
 from ....library.source1.vmt import VMT
@@ -129,12 +126,15 @@ def import_model(content_manager: ContentManager, mdl: MdlV36, vtx: Vtx,
 
                 set_vertex_weights([weight_groups[bone.name] for bone in mdl.bones], vertices["bone_id"], vertices["weight"])
 
-                mesh_obj.shape_key_add(name='base')
+                if model.has_flexes:
+                    mesh_obj.shape_key_add(name='base')
                 for mesh in model.meshes:
-
                     for flex in mesh.flexes:
-                        shape_key = mesh_data.shape_keys.key_blocks.get(flex.name, None) or mesh_obj.shape_key_add(
-                            name=flex.name)
+                        if flex.vertex_animations is None:
+                            continue
+                        flex_name = mdl.flex_names[flex.flex_desc_index]
+                        shape_key = mesh_data.shape_keys.key_blocks.get(flex_name, None) or mesh_obj.shape_key_add(
+                            name=flex_name)
                         shape_key.value = 0.0
 
                         # model_vertices = get_slice(model.vertices, model.vertex_offset, model.vertex_count)

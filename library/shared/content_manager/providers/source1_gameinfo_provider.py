@@ -1,3 +1,4 @@
+import re
 from typing import Iterator, Optional, Any
 
 from ...app_id import SteamAppId
@@ -12,6 +13,9 @@ from .....logger import SourceLogMan
 log_manager = SourceLogMan()
 logger = log_manager.get_logger('GameInfoProvider')
 
+_ALL_SOURCE_ENGINE_PATHS = re.compile(r"\|all_source_engine_paths\|", re.IGNORECASE)
+_GAMEINFO_PATH = re.compile(r"\|gameinfo_path\|", re.IGNORECASE)
+
 
 class Source1GameInfoProvider(ContentProvider):
     def __init__(self, filepath: TinyPath):
@@ -21,6 +25,8 @@ class Source1GameInfoProvider(ContentProvider):
         if "gameinfo" not in root:
             raise ValueError("Invalid gameinfo header")
         self.data = root["gameinfo"]
+        if "filesystem" not in self.data:
+            raise ValueError("gameinfo has no FileSystem block")
         self.filesystem: dict[str, Any] = self.data["filesystem"]
 
         self._steamapp_id = SteamAppId(int(self.filesystem.get("steamappid", 0)))
@@ -34,11 +40,9 @@ class Source1GameInfoProvider(ContentProvider):
             if search_path_type.lower() not in ["game", "mod", "platform", "gamebin", "vpk", "game_write"]:
                 logger.debug(f"Skipping mounting {search_path!r} as is not one of supported mount types: {search_path_type}")
                 continue
-            if "all_source_engine_paths" in search_path.lower():
-                search_path = search_path.lower().replace("|all_source_engine_paths|", "")
-            elif "gameinfo_path" in search_path.lower():
-                search_path = TinyPath(search_path.replace("|gameinfo_path|", self.root.stem + "/"))
-            elif search_path.endswith("*"):
+            search_path = _ALL_SOURCE_ENGINE_PATHS.sub("", search_path)
+            search_path = _GAMEINFO_PATH.sub(lambda _: self.root.name + "/", search_path)
+            if search_path.endswith("*"):
                 wildcard_root = TinyPath(search_path.rstrip("*"))
                 if not wildcard_root.is_absolute():
                     wildcard_root = (mods_folder / wildcard_root).resolve()

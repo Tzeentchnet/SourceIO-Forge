@@ -62,8 +62,13 @@ targets. The authoring and reconstruction workflows are described in
   BlenderVertexLitGeneric/NPR path keeps the legacy `SIO-Diffuse` graph on
   Blender 5.2 and uses Blender 5.3+ closure nodes for light warp,
   `$phongwarptexture`, and renderer-specific EEVEE/Cycles outputs.
+- Source 1 materials support every `$detailblendmode`. Mode 10, a self-shadowed
+  bump detail, is approximated by its average brightness.
 - VCS metadata is used for packed-channel interpretation only when its meaning
   is unambiguous.
+- GoldSrc MDL v4, v6 and v10 animations are imported when animation loading is
+  enabled. Sequences stored in separate `*01.mdl` files and all v9 animations are
+  not supported yet.
 - Source 1 model animation support covers common MDL versions and include
   models. HL2 beta MDL v32/v35 fixed per-bone RLE animations and 4,284-byte
   sequence records are decoded separately from transitional v39 sparse

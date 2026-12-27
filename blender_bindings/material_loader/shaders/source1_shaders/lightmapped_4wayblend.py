@@ -590,6 +590,9 @@ class Lightmapped4WayBlend(LightmapGeneric):
         mix.inputs['B'].default_value = value
         return mix.outputs[0]
 
+    def _detail_has_effect(self) -> bool:
+        return True  # every layer has a blend factor of its own
+
     def _build_detail(self, albedo_output, uv_node):
         """``$detail`` with a per-layer blend factor.
 

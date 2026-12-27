@@ -36,5 +36,8 @@ paths_exclude_pattern = [
   "/tools/",
   "/plan.md",
   "/TODO.md",
+  "/AUDIT.md",
+  "/.gitignore",
+  "/debug.log",
   "*.pyi",
 ]

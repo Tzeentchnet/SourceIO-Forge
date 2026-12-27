@@ -16,7 +16,6 @@ from ...library.shared.app_id import SteamAppId
 from ...library.shared.content_manager import ContentManager
 from ...library.source2 import (CompiledMaterialResource, CompiledModelResource, CompiledMorphResource,
                                       CompiledPhysicsResource, CompiledTextureResource, CompiledMeshResource)
-from ...library.source2.common import convert_normals, convert_normals_2
 from ...library.source2.blocks.kv3_block import KVBlock, custom_type_kvblock
 from ...library.source2.blocks.morph_block import MorphBlock
 from ...library.source2.blocks.texture_data import TextureImportSettings
@@ -763,12 +762,8 @@ def import_drawcall(content_manager: ContentManager, import_context: ImportConte
 
         normals = None
         if vertex_buffer.has_attribute('NORMAL'):
-            normals = used_vertices['NORMAL']
-            if use_compressed_normals(draw_call):
-                if normals.dtype == np.uint32:
-                    normals = convert_normals_2(normals)
-                else:
-                    normals = convert_normals(normals)
+            normals = vertex_buffer.get_attribute('NORMAL').decode_normals(used_vertices['NORMAL'],
+                                                                           use_compressed_normals(draw_call))
 
         if overlay and normals is not None:
             positions += normals * 0.001

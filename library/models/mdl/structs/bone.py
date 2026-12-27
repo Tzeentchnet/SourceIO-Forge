@@ -8,6 +8,7 @@ import numpy.typing as npt
 from ....shared.vector_types import Vector3, Vector4
 from ....utils import Buffer
 from ....utils.math_utilities import quat_to_matrix
+from .aim_at_rule import AimAtRule
 from .axis_interp_rule import AxisInterpRule
 from .jiggle_bone import JiggleRule
 from .quat_interp_bone import QuatInterpRule
@@ -177,7 +178,7 @@ class Bone:
     contents: Contents
     surface_prop: str
 
-    procedural_rule: AxisInterpRule | JiggleRule | QuatInterpRule | None
+    procedural_rule: AxisInterpRule | AimAtRule | JiggleRule | QuatInterpRule | None
 
     @property
     def role(self) -> BoneRole:
@@ -255,9 +256,11 @@ class Bone:
             with buffer.read_from_offset(start_offset + procedural_rule_offset):
                 if procedural_rule_type == ProceduralBoneType.AXISINTERP:
                     procedural_rule = AxisInterpRule.from_buffer(buffer)
-                if procedural_rule_type == ProceduralBoneType.QUATINTERP:
+                elif procedural_rule_type == ProceduralBoneType.QUATINTERP:
                     procedural_rule = QuatInterpRule.from_buffer(buffer)
-                if procedural_rule_type == ProceduralBoneType.JIGGLE:
+                elif procedural_rule_type in (ProceduralBoneType.AIMATBONE, ProceduralBoneType.AIMATATTACH):
+                    procedural_rule = AimAtRule.from_buffer(buffer)
+                elif procedural_rule_type == ProceduralBoneType.JIGGLE:
                     procedural_rule = JiggleRule.from_buffer(buffer)
         return cls(name, parent_bone_id, bone_controller_ids, position, rotation, position_scale, rotation_scale,
                    pose_to_bone, q_alignment, flags, procedural_rule_type, physics_bone_index, quat, contents, surface_prop,

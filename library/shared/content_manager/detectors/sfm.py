@@ -3,7 +3,6 @@ from typing import Collection
 from .source1 import Source1Detector
 from ..provider import ContentProvider
 from ..providers.loose_files import LooseFilesContentProvider
-from ..providers.source1_gameinfo_provider import Source1GameInfoProvider
 from ....utils import backwalk_file_resolver, TinyPath
 from .....logger import SourceLogMan
 
@@ -32,15 +31,15 @@ class SFMDetector(Source1Detector):
 
         initial_mod_gi_path = backwalk_file_resolver(path, "gameinfo.txt")
         if initial_mod_gi_path is not None:
-            cls.add_provider(Source1GameInfoProvider(initial_mod_gi_path), providers)
+            cls.add_gameinfo(initial_mod_gi_path, providers)
         user_mod_gi_path = sfm_root / "usermod/gameinfo.txt"
         if initial_mod_gi_path != user_mod_gi_path and user_mod_gi_path.exists():
-            cls.add_provider(Source1GameInfoProvider(user_mod_gi_path), providers)
+            cls.add_gameinfo(user_mod_gi_path, providers)
         cls.register_common(sfm_root, providers)
         for folder in sfm_root.iterdir():
             if (folder / 'gameinfo.txt').exists():
                 try:
-                    cls.add_provider(Source1GameInfoProvider(folder / 'gameinfo.txt'), providers)
+                    cls.add_gameinfo(folder / 'gameinfo.txt', providers)
                 except ValueError as ex:
                     logger.exception(f"Failed to parse gameinfo for {folder}", ex)
         return providers, sfm_root

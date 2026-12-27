@@ -6,6 +6,7 @@ from ....utils import Buffer, MemoryBuffer
 from .enums import DxgiFormat, SlotType
 from ....utils.pylib.mesh import decode_vertex_buffer
 from ....utils.pylib.compression import zstd_decompress
+from ...common import convert_normals, convert_normals_2, convert_normals_101010
 from ...compiled_resource import CompiledResource
 from ..binary_blob import BinaryBlob
 
@@ -81,8 +82,18 @@ class VertexAttribute:
             return np.uint16, (2,)
         elif self.format == DxgiFormat.R16G16_SNORM:
             return np.int16, (2,)
+        elif self.format == DxgiFormat.R10G10B10A2_UNORM:
+            return np.uint32, (1,)
         else:
             raise NotImplementedError(f"Unsupported DXGI format {self.format.name}")
+
+    def decode_normals(self, values: np.ndarray, compressed: bool) -> np.ndarray:
+        """Unpack this attribute's normals. ``compressed`` is the draw call's compressed normal flag."""
+        if self.format == DxgiFormat.R10G10B10A2_UNORM:
+            return convert_normals_101010(values)
+        if not compressed:
+            return values
+        return convert_normals_2(values) if values.dtype == np.uint32 else convert_normals(values)
 
 
 @dataclass(slots=True)

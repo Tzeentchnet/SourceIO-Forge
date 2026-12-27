@@ -1,128 +1,136 @@
-# SourceIO improvement backlog
+# SourceIO Forge task list
 
-This is the canonical list of open planned or desired work.
+The open work, in the order it is worth doing. It was rebuilt from the
+[December 2026 audit](AUDIT.md), and IDs such as `O1` refer to findings there.
 
-- Current validation counts, installed-game evidence, and performance results
-  belong in [plan.md](plan.md).
-- Supported workflows and limitations belong in [README.md](README.md) and
+- Test counts, installed-game evidence and timings belong in [plan.md](plan.md).
+- Supported workflows and limits belong in [README.md](README.md) and
   [`docs/`](docs/).
-- Historical audit findings and completed performance work belong in
-  [AUDIT.md](AUDIT.md).
 
-Completed work is removed rather than retained as checked history.
+Remove a task when it is finished or rejected; Git keeps the history. A new task
+states what the user gains and what proves it is done.
 
-## Desired material-authoring extensions
+## 1. Before the next release
 
-Each mapping needs an official-tool fixture, an explicit Blender graph contract,
-golden serialization, compile verification, and compiled re-import before it can
-be advertised.
+- [ ] **Run the installed-game gates on the audit fixes.** The audit machine had
+      no games, and the fixes change how lights, materials, faces and animations
+      look.
+  - Do: run `tests/e2e/run_game_imports.py` for Team Fortress 2, Source SDK Base
+    2013 and Counter-Strike 2.
+  - Look at: a TF2 character's flex sliders (M1), a model and a map surface with
+    `$detail` (T1, T2), an `$additive` material (T4), and a GoldSrc map and model
+    from Half-Life (L1–L5, M5).
+  - Done when: the results match [plan.md](plan.md) or each difference is
+    explained by an audit finding.
+- [ ] **Make the macOS package load on supported systems** (O1). The library
+      declares macOS 26 as its minimum.
+  - Do: build both architectures from the revisions in
+    `tools/pylib_sources.json` with a deployment target of 14.0, and make
+    `tools/build_extension.py` reject a newer one, as it does for Linux.
+  - Done when: `import SourceIO` works in Blender on macOS 14 or 15, on Apple
+    silicon and on Intel. Then remove the macOS note from the README.
+- [ ] **Run the tests on every push** (O2).
+  - Do: add a GitHub workflow with the non-Blender suite, then the Blender suite,
+    renamed smoke and sample imports on Blender 5.2 and 5.3.
+  - Done when: a deliberately broken importer turns the check red. The whole set
+    takes about 35 seconds when run in parallel.
 
-### CS2
+## 2. Import fixes
 
-- [ ] Add emissive material authoring.
-- [ ] Add true alpha-blended material authoring.
-- [ ] Add ambient-occlusion authoring where the selected shader contract supports
-      it.
-- [ ] Add additional texture roles only when a real material corpus demonstrates
-      the required shader mapping.
+- [ ] **Import all GoldSrc animations** (O3): sequences stored in `*01.mdl` files
+      for v10, and everything for v9.
+  - Files: `library/models/mdl/v10/mdl_file.py`, `library/models/mdl/v9/`,
+    `blender_bindings/models/goldsrc_animations.py`.
+  - Done when: a Half-Life player model and a v9 model play the same poses as in
+    a GoldSrc model viewer.
+- [ ] **Keep both attributes when Source 2 vertex buffers share a name** (O4).
+  - File: `combine_vertex_buffers` in `blender_bindings/source2/vmdl_loader.py`.
+  - Done when: a test with two buffers that both contain `TEXCOORD` imports both
+    UV layers.
+- [ ] **Settle the flex scale of MDL v2531** (O5) with a *Vampire: The Masquerade
+      – Bloodlines* character that has facial flexes.
+  - File: `blender_bindings/models/mdl2531/import_mdl.py`.
+  - Done when: the mouth and eyelids close as they do in the game.
+- [ ] **Pick detail mode 10 or 11 for SSBump detail textures** (O8) on
+      LightmappedGeneric, as the engine does.
+  - File: `blender_bindings/material_loader/shaders/source1_shaders/detail.py`.
+- [ ] **Do not create an empty object for blank GoldSrc body parts** (O9).
+  - File: `blender_bindings/models/mdl10/import_mdl.py`.
+- [ ] **Prefer a VPK archive beside the imported file** over other mounted games
+      (upstream [#488](https://github.com/REDxEYE/SourceIO/pull/488)).
+  - File: `_ordered_children` in `library/shared/content_manager/manager.py`.
+- [ ] **Import the remaining CS2 entities**: `env_particle_glow`,
+      `hostage_entity`, `point_perfcapture` and the team-introduction entities.
+- [ ] **Find weapon viewmodel clips** reached through AnimGraph
+      `m_externalGraphSlots`. First identify which item schema or weapon data
+      links them.
 
-### Source 1
+## 3. New features
 
-- [ ] Add opt-in roughness/metalness texture and AO baking presets with visual
-      regression tests.
+- [ ] **Package a compiled Source 1 model** with its materials and textures into
+      one folder, as a command of the existing CLI. Upstream's
+      `library/source1/model_package.py` is a small starting point.
+  - Done when: the folder, mounted alone, imports with no missing files.
+- [ ] **Turn procedural bones into constraints or drivers** (O6), so that helper
+      bones follow the arm when it is posed.
+  - Done when: a TF2 or HL2 character's helper bones match the engine's rules at
+    several poses. Upstream `3fcc2212` and `d200f769` show the bone math.
+- [ ] **CS2 material authoring: emission, alpha blending and ambient occlusion.**
+- [ ] **Source 1 baking presets** for roughness, metalness and ambient occlusion,
+      opt-in. Upstream `c920ab91` and `57b54b59` are references. Conversion must
+      stay explicit and repeatable.
 
-Any conversion must be explicit and reproducible. Scalar roughness/metallic
-conversion has a deterministic opt-in path; implicit or texture-driven
-PBR-to-Source-1 conversion remains unsupported.
+Each authoring mapping needs a fixture for the official compiler, a defined
+Blender node setup, and a compile and re-import test before it is advertised.
 
-## Import improvements
+## 4. Performance
 
-- [ ] Add evidence-backed handlers for the remaining CS2 entities currently
-      reported as unsupported: `env_particle_glow`, `hostage_entity`,
-      `point_perfcapture`, and the team-introduction entities.
-- [ ] Discover weapon viewmodel clips reached through AnimGraph
-      `m_externalGraphSlots`; first identify the authoritative item-schema or
-      weapon-vdata relationship.
+Measure on a real asset first, keep the before and after JSON reports, and check
+that the imported counts are identical.
 
-## Performance candidates
+- [ ] Batch Source 1 displacements by material and write colour attributes in
+      bulk.
+- [ ] Cache VMT properties per shader handler once proxies have run.
+- [ ] Move the repeated vertex slicing out of the MDL flex loop, and check whether
+      `mesh.update()` and `mesh.validate()` are needed on every mesh.
 
-Measure each candidate on a representative installed asset before changing
-behavior. Retain before/after JSON timing reports and verify identical imported
-output counts.
+## 5. Needs a person or a real asset
 
-- [ ] Batch Source 1 BSP displacements by material and use bulk color-attribute
-      writes.
-- [ ] Cache repeated VMT property evaluation per shader-handler instance after
-      proxies have run.
-- [ ] Benchmark and, if justified, hoist repeated MDL flex-loop vertex slicing;
-      separately verify whether `mesh.update()` and unconditional
-      `mesh.validate()` are redundant.
+- [ ] Flex sliders in the Blender interface: release commits, Esc and right-click
+      cancel, scripted changes apply, and one undo step reverts.
+- [ ] Half-Life: Alyx `light_spot` and `light_ortho` direction and cone.
+- [ ] Bone role flags of MDL v36 and v2531, before bone collections are enabled
+      for them.
+- [ ] Whether an external morph atlas belongs to the model, mesh or morph-set
+      resource.
+- [ ] MDL v49 `FRAMEANIM` with a CS:GO, L4D2, Portal 2 or Source Filmmaker model.
+- [ ] Legacy ANIM `MorphChannel` segments and clip float curves with real Source 2
+      assets.
+- [ ] `game_write` with Half-Life 2: Episode Two: a file that exists only in the
+      writable folder is found, and the declared order is kept.
 
-Skipping unused Source 2 material textures is not currently planned: the
-measured `de_dust2` pass took 0.001 seconds. Reconsider only if another corpus
-shows meaningful cost.
+## 6. Decisions
 
-## Needs interactive or real-asset validation
+- [ ] **Should logs be saved in `.blend` files?** (O10) Every import adds or
+      extends hidden text blocks, which then travel with shared files. The
+      alternatives are the console alone or a log file on disk.
+- [ ] **Is one `export`/`recompile` command worth it?** Only if it removes real
+      duplication between the engine-specific commands.
 
-- [ ] In a Blender UI session, verify flex-slider release commit, Esc/right-click
-      cancellation, sequential scripted value updates, and one-step undo.
-- [ ] Validate Half-Life: Alyx `light_spot` and `light_ortho` directions and cone
-      semantics against an installed HL:A corpus.
-- [ ] Verify MDL36 and MDL2531 bone-role flags before enabling bone collections
-      for those builders.
-- [ ] Verify whether GoldSrc v4/v6 animation transforms need the same
-      rest-relative conversion as v10.
-- [ ] Determine whether an external mesh morph atlas belongs to the model, mesh,
-      or morph-set resource before changing resource lookup.
-- [ ] Validate Source v49 `FRAMEANIM` against a real CS:GO, L4D2, Portal 2, or
-      Source Filmmaker model.
-- [ ] Validate legacy ANIM `MorphChannel` segments and clip float curves against
-      real Source 2 assets; synthetic coverage already exists.
-- [ ] Validate the implemented exact Source 1 `game_write` mount from upstream
-      [#484](https://github.com/REDxEYE/SourceIO/pull/484) against an installed
-      Half-Life 2: Episode Two corpus. Confirm an asset available only through
-      the writable root resolves and that real `gameinfo.txt` declaration
-      precedence is preserved.
+## 7. Housekeeping
 
-## Authoring workflow decisions
+- [ ] Remove the unused `library/utils/datamodel_.py`, leftover debug prints,
+      repeated keys in the entity tables and unused imports (O11).
+- [ ] Turn the 43 `TODO` and `FIXME` comments into tasks here, or delete them.
 
-- [ ] Decide whether a unified multi-profile `export`/`recompile` CLI improves on
-      the existing engine-specific commands; implement it only if it removes real
-      duplication for users or automation.
-## Parked authoring expansions
+## Parked
 
-These are desired capabilities, not scheduled commitments. Unpark one only with
-a specific target profile, representative legal fixtures, and an installed-tool
-acceptance gate.
+Wanted, but not planned. Unpark one only with a target game, fixtures that can be
+shared, and a test with the official tools.
 
-### Models
-
-- [ ] Animation authoring.
-- [ ] Flex and morph authoring.
-- [ ] Skeletal and jointed physics authoring.
-
-### Worlds
-
-- [ ] VMF/VMAP world authoring.
-- [ ] Prefab, entity, lighting, and dependency authoring.
-
-### Profiles and platforms
-
-- [ ] GoldSrc authoring.
-- [ ] Additional Source and Source 2 game profiles where a controlled corpus
-      proves branch-specific behavior.
-- [ ] Wine-based compiler execution as an explicit validated profile capability.
-
-### Material automation
-
-- [ ] Baking of supported procedural Blender graphs into explicit texture inputs.
-- [ ] UDIM, sequence, and defined channel-packed texture workflows.
-
-## Backlog maintenance
-
-- Remove an item when it is completed, rejected, or moved to an issue with an
-  owner and acceptance criteria.
-- Do not add completed history, architecture descriptions, support matrices,
-  validation command inventories, or third-party tool surveys here.
-- New items must state a concrete user outcome and the evidence required to call
-  them complete.
+- Models: animation, flex and morph, and jointed physics authoring. Rule
+  evaluation for flexes is already tested (M1).
+- Worlds: VMF and VMAP, prefabs, entities and lighting.
+- Profiles: GoldSrc, more Source and Source 2 games, compilers under Wine.
+- Materials: baking procedural nodes, UDIMs, sequences and packed channels.
+- Export through a bundled StudioMDL. Blocked while its source has no license.

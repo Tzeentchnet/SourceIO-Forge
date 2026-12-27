@@ -9,7 +9,6 @@ import numpy as np
 from ..blocks.vertex_index_buffer import VertexIndexBuffer
 from ..blocks.vertex_index_buffer.index_buffer import IndexBuffer
 from ..blocks.vertex_index_buffer.vertex_buffer import VertexBuffer
-from ..common import convert_normals, convert_normals_2
 from .diagnostics import LossReport
 from .domain import CornerData, MeshFace, MeshVertex, StaticMesh
 
@@ -28,7 +27,7 @@ def _normalized_float(values: np.ndarray) -> np.ndarray:
     converted = values.astype(np.float32)
     if limits.kind == "u":
         return (converted - limits.min) / (limits.max - limits.min)
-    return (converted - limits.min) / (limits.max - limits.min) * 2.0 - 1.0
+    return np.maximum(converted / limits.max, -1.0)  # SNORM: 0 stays 0 and the lowest value also means -1
 
 
 def _combined_attributes(
@@ -64,39 +63,49 @@ def _combined_attributes(
     return attributes, infos
 
 
-def _vertex(
-        index: int,
+def _uv_names(attributes: Mapping[str, np.ndarray]) -> list[str]:
+    names = [
+        name for name in attributes
+        if name == "TEXCOORD" or (name.startswith("TEXCOORD_") and name[9:].isdigit())
+    ]
+    names.sort(key=lambda name: 0 if name == "TEXCOORD" else int(name[9:]))
+    return names
+
+
+def _decode_attributes(
         attributes: Mapping[str, np.ndarray],
         infos: Mapping[str, Any],
         *,
         compressed_normals: bool,
-) -> MeshVertex:
+) -> dict[str, np.ndarray]:
+    """Unpack normals and normalise the interpolated streams once for the whole buffer."""
+    decoded = dict(attributes)
+    if "NORMAL" in decoded:
+        decoded["NORMAL"] = infos["NORMAL"].decode_normals(decoded["NORMAL"], compressed_normals)
+    for name in ("NORMAL", "TANGENT", "COLOR", "COLOR_0", "BLENDWEIGHT", "BLENDWEIGHTS", *_uv_names(attributes)):
+        if name in decoded:
+            decoded[name] = _normalized_float(decoded[name])
+    return decoded
+
+
+def _vertex(index: int, attributes: Mapping[str, np.ndarray]) -> MeshVertex:
     position = tuple(float(value) for value in attributes["POSITION"][index][:3])
     normal = None
     if "NORMAL" in attributes:
-        normals = attributes["NORMAL"]
-        if compressed_normals:
-            decoded = convert_normals_2(normals) if normals.dtype == np.uint32 else convert_normals(normals)
-            normal = tuple(float(value) for value in decoded[index][:3])
-        else:
-            normal = tuple(float(value) for value in _normalized_float(normals)[index][:3])
+        normal = tuple(float(value) for value in attributes["NORMAL"][index][:3])
 
     tangent = None
     if "TANGENT" in attributes:
-        values = _normalized_float(attributes["TANGENT"])[index]
+        values = attributes["TANGENT"][index]
         tangent_values = list(map(float, values[:4]))
         while len(tangent_values) < 4:
             tangent_values.append(1.0)
         tangent = tuple(tangent_values)
 
     texcoords = []
-    uv_names = [
-        name for name in attributes
-        if name == "TEXCOORD" or (name.startswith("TEXCOORD_") and name[9:].isdigit())
-    ]
-    uv_names.sort(key=lambda name: 0 if name == "TEXCOORD" else int(name[9:]))
+    uv_names = _uv_names(attributes)
     for name in uv_names:
-        values = _normalized_float(attributes[name])[index]
+        values = attributes[name][index]
         if len(values) >= 2:
             texcoords.append((float(values[0]), float(values[1])))
         if len(values) >= 4:
@@ -105,7 +114,7 @@ def _vertex(
     color = None
     color_name = next((name for name in ("COLOR", "COLOR_0") if name in attributes), None)
     if color_name is not None:
-        values = list(map(float, _normalized_float(attributes[color_name])[index][:4]))
+        values = list(map(float, attributes[color_name][index][:4]))
         while len(values) < 4:
             values.append(1.0)
         color = tuple(values)
@@ -115,7 +124,7 @@ def _vertex(
     bone_weights = ()
     bone_indices = ()
     if weight_name is not None:
-        bone_weights = tuple(map(float, _normalized_float(attributes[weight_name])[index]))
+        bone_weights = tuple(map(float, attributes[weight_name][index]))
     if index_name is not None:
         bone_indices = tuple(map(int, attributes[index_name][index]))
 
@@ -262,15 +271,8 @@ def decode_render_mesh(
             material = str(material)
             material_stem = PurePosixPath(material).stem or "material"
             mesh_name = f"{base_name}_{material_stem}_{scene_index}_{draw_index}"
-            vertices = tuple(
-                _vertex(
-                    source_index,
-                    attributes,
-                    infos,
-                    compressed_normals=_compressed_normals(draw_call),
-                )
-                for source_index in source_indices
-            )
+            decoded = _decode_attributes(attributes, infos, compressed_normals=_compressed_normals(draw_call))
+            vertices = tuple(_vertex(source_index, decoded) for source_index in source_indices)
             faces = tuple(MeshFace(face, material) for face in local_faces)
             meshes.append(StaticMesh(
                 name=mesh_name,

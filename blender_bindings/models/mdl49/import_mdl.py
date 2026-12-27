@@ -18,7 +18,6 @@ from ...utils.fast_mesh import FastMesh, set_vertex_weights
 from ....library.models.mdl.structs.header import StudioHDRFlags
 from ....library.models.mdl.materials import get_model_material_for_slot
 from ....library.models.mdl.v44.vertex_animation_cache import preprocess_vertex_animation
-from ....library.models.mdl.flex_expressions import *
 from ....library.models.mdl.v49.mdl_file import MdlV49
 from ....library.models.vtx.v7.vtx import Vtx
 from ....library.models.vvd import Vvd
@@ -189,8 +188,9 @@ def import_model(content_manager: ContentManager, mdl: MdlV49, vtx: Vtx, vvd: Vv
                                 name=flex_name)
                             shape_key.data.foreach_set("co", (flex_delta*side + model_vertices).ravel())
                             shape_key.value = 0.0
-                            shape_key.slider_min = -10.0
-                            shape_key.slider_max = 10.0
+                            if create_drivers:  # flex rules can drive a shape past 0..1
+                                shape_key.slider_min = -10.0
+                                shape_key.slider_max = 10.0
                             if flex_desc.partner_index and debug_stereo_balance:
                                 if n == 0: shape_key.vertex_group = side_left.name
                                 else: shape_key.vertex_group = side_right.name

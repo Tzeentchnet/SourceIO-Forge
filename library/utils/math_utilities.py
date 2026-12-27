@@ -263,9 +263,8 @@ def srgb_to_linear(color, in_range=255):
     Returns:
         Linear space color/image with same shape as input
     """
-    color = ensure_f32(color)
     # Normalize to 0-1 range
-    color /= in_range
+    color = ensure_f32(color) / in_range
 
     # Apply SRGB to linear conversion
     a = color <= 0.04045

@@ -159,10 +159,6 @@ class DeadlockEntityHandler(CS2EntityHandler):
         obj = self._handle_entity_with_model(entity, entity_raw)
         self._put_into_collection("trigger_trooper_detector", obj, 'triggers')
 
-    def handle_trigger_catapult(self, entity: Base, entity_raw: dict):
-        obj = self._handle_entity_with_model(entity, entity_raw)
-        self._put_into_collection("trigger_catapult", obj, 'triggers')
-
     def handle_citadel_zap_trigger(self, entity: Base, entity_raw: dict):
         obj = self._handle_entity_with_model(entity, entity_raw)
         self._put_into_collection("citadel_zap_trigger", obj, 'triggers')

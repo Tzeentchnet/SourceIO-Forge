@@ -3,7 +3,11 @@ from typing import Type, Collection
 
 from ..provider import ContentProvider
 from ..providers import register_provider
+from ..providers.source1_gameinfo_provider import Source1GameInfoProvider
 from ....utils import TinyPath
+from .....logger import SourceLogMan
+
+logger = SourceLogMan().get_logger('ContentDetector')
 
 
 class ContentDetector(abc.ABC):
@@ -27,6 +31,16 @@ class ContentDetector(abc.ABC):
     def add_provider(provider: ContentProvider, content_providers: set[ContentProvider]):
         if provider not in content_providers:
             content_providers.add(register_provider(provider))
+
+    @classmethod
+    def add_gameinfo(cls, gameinfo_path: TinyPath, content_providers: set[ContentProvider]):
+        """Mount a gameinfo.txt. A broken one is skipped, so it can't hide the rest of the game."""
+        try:
+            provider = Source1GameInfoProvider(gameinfo_path)
+        except ValueError as ex:
+            logger.warn(f'Ignoring {gameinfo_path}: {ex}')
+            return
+        cls.add_provider(provider, content_providers)
 
     @classmethod
     def add_if_exists(cls, path: TinyPath,

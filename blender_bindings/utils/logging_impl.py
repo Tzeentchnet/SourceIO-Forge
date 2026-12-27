@@ -7,10 +7,7 @@ from ...library.utils.singleton import SingletonMeta
 
 
 def get_log_file(filename):
-    file = bpy.data.texts.get(filename, None)
-    if file is None:
-        return bpy.data.texts.new(filename), True
-    return file, False
+    return bpy.data.texts.get(filename) or bpy.data.texts.new(filename)
 
 
 def _get_caller_function():
@@ -43,6 +40,18 @@ class BPYSafeStreamHandler(StreamHandler):
         pass
 
 
+class StdoutHandler(StreamHandler):
+    """Writes to whatever sys.stdout is at the time of the message."""
+
+    @property
+    def stream(self):
+        return sys.stdout or sys.stderr
+
+    @stream.setter
+    def stream(self, value):
+        pass
+
+
 class BPYLogger:
     class Filter(Filter):
         def __init__(self):
@@ -61,34 +70,27 @@ class BPYLogger:
 
     def __init__(self, name):
         self.name = name
-        self._bpy_file = None
         self._filter = self.Filter()
 
         self._logger = self.Logger(name)
         self._logger.addFilter(self._filter)
         self._logger.handlers.clear()
-        self._formatter = Formatter('[%(levelname)s]--[%(name)s:%(function)s]: %(message)s')
-
         self._logger.setLevel(DEBUG)
 
-        self._bpy_logger = None
+        formatter = Formatter('[%(levelname)s]--[%(name)s:%(function)s]: %(message)s')
+        stdout_handler = StdoutHandler()
+        stdout_handler.setFormatter(formatter)
+        self._logger.addHandler(stdout_handler)
+        self._bpy_logger = BPYSafeStreamHandler()
+        self._bpy_logger.setFormatter(formatter)
 
     def _add_bpy_file_logger(self):
         if bpy.data.__class__.__name__ == "_RestrictData":
             return
-        self._bpy_file, new = get_log_file('.' + self.name)
-        if self._bpy_logger is not None:
-            self._bpy_logger.stream = self._bpy_file
-        if new:
-            self._logger.handlers.clear()
-            if self._bpy_logger is None:
-                self._bpy_logger = BPYSafeStreamHandler(self._bpy_file)
-                self._bpy_logger.setFormatter(self._formatter)
+        # Opening another .blend replaces the text blocks, and a file saved earlier may already contain this one.
+        self._bpy_logger.stream = get_log_file('.' + self.name)
+        if self._bpy_logger not in self._logger.handlers:
             self._logger.addHandler(self._bpy_logger)
-
-            sh = StreamHandler(sys.stdout)
-            sh.setFormatter(self._formatter)
-            self._logger.addHandler(sh)
 
     def print(self, *args, sep=' ', end='\n', ):
         self._add_bpy_file_logger()
@@ -112,11 +114,11 @@ class BPYLogger:
 
     def error(self, message):
         self._add_bpy_file_logger()
-        self._filter.function = self._filter.function or _get_caller_function()
+        self._filter.function = _get_caller_function()
         self._logger.error(message)
 
     def exception(self, message, exception=None):
         self._add_bpy_file_logger()
-        self._filter.function = self._filter.function or _get_caller_function()
-        self._logger.exception(message, exc_info=exception)
+        self._filter.function = _get_caller_function()
+        self._logger.exception(message, exc_info=exception or sys.exc_info()[1])
 

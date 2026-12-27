@@ -8,15 +8,14 @@ from mathutils import Matrix, Vector
 from ...operators.import_settings_base import ModelOptions
 from ...utils.fast_mesh import FastMesh
 from ....library.models.mdl.v4.mdl_file import Mdl
-from ....library.models.mdl.v4.structs.sequence import euler_to_quat
 from ....library.models.mdl.v4.structs.texture import StudioTexture
 from ....library.utils import Buffer
 from ...material_loader.shaders.goldsrc_shaders.goldsrc_shader import \
     GoldSrcShader
-from ...utils.bpy_utils import ActionCurveFactory
 from ...shared.model_container import ModelContainer
 from ...utils.bpy_utils import add_material, edit_armature, get_or_create_material
 from ....library.utils.path_utilities import path_stem
+from ..goldsrc_animations import import_goldsrc_animations
 
 
 def get_name(mdl_file: BinaryIO):
@@ -55,7 +54,8 @@ def import_model(name: str, mdl_buffer: Buffer, options: ModelOptions):
     objects = []
 
     armature, bone_transforms = create_armature(name, mdl, options.scale)
-    load_animations(mdl, armature, name, options.scale)
+    if options.import_animations:
+        load_animations(mdl, armature, name, options.scale)
 
     for model in mdl.models:
         model_name = model.name
@@ -78,13 +78,17 @@ def import_model(name: str, mdl_buffer: Buffer, options: ModelOptions):
         textures = []
         for model_index, mesh in enumerate(model.meshes):
             mesh_texture = mesh.texture
-            model_materials.extend(np.full(len(mesh.triangles) // 3, model_index))
             mesh_triverts = mesh.triangles
             for index in range(0, len(mesh_triverts), 3):
                 v0 = mesh_triverts[index + 0]
                 v1 = mesh_triverts[index + 1]
                 v2 = mesh_triverts[index + 2]
 
+                # These have no area, and upstream reports Blender crashes when custom normals are set on them.
+                if len({v0.vertex_index, v1.vertex_index, v2.vertex_index}) < 3:
+                    continue
+
+                model_materials.append(model_index)
                 model_indices.append([v0.vertex_index, v1.vertex_index, v2.vertex_index])
                 model_normals.extend((model.normals[v0.normal_index],
                                       model.normals[v1.normal_index],
@@ -137,47 +141,18 @@ def load_material(model_name, texture_id, model_texture_info: StudioTexture, mod
 
 
 def load_animations(mdl: Mdl, armature, model_name, scale):
-    if not armature.animation_data:
-        armature.animation_data_create()
+    rest_positions = np.asarray([bone.pos for bone in mdl.bones], np.float32)
 
-    for sequence, animation in zip(mdl.sequences, mdl.animations):
-
-        factory = ActionCurveFactory(armature.name, armature, legacy_behavior=True)
-        factory.new_action(f'{model_name}_{sequence.name}')
-
-        curve_per_bone = {}
-
-        for n, bone in enumerate(mdl.bones):
-            bone_name = f'Bone_{n}'
-            bone_string = f'pose.bones["{bone_name}"].'
-            group = factory.new_group(bone_name)
-            pos_curves = []
-            rot_curves = []
-            for i in range(3):
-                pos_curve = factory.new_fcurve(data_path=bone_string + "location", index=i, group=group)
-                pos_curve.keyframe_points.add(count=sequence.frame_count)
-                pos_curves.append(pos_curve)
-            for i in range(4):
-                rot_curve = factory.new_fcurve(data_path=bone_string + "rotation_quaternion", index=i, group=group)
-                rot_curve.keyframe_points.add(count=sequence.frame_count)
-                rot_curves.append(rot_curve)
-            curve_per_bone[bone_name] = pos_curves, rot_curves
-
-        for bone_id, bone in enumerate(mdl.bones):
-            bone_name = f'Bone_{bone_id}'
-            pos_curves, rot_curves = curve_per_bone[bone_name]
-            motion = Vector([0, 0, 0])
-            for n in range(sequence.frame_count):
-                root_motion, bone_animations = animation[n]
-                frame = bone_animations[bone_id]
-                frame = euler_to_quat(frame)
+    def sequences():
+        for sequence, animation in zip(mdl.sequences, mdl.animations):
+            if not animation:
+                continue
+            # Only the root moves, the other bones keep their offset from the parent.
+            positions = np.repeat(rest_positions[:, None], len(animation), axis=1)
+            for bone_id, bone in enumerate(mdl.bones):
                 if bone.parent == -1:
-                    rx, ry, rz = root_motion
-                    root_motion = Vector([rx, ry, rz]) * scale
-                    for i in range(3):
-                        pos_curves[i].keyframe_points.add(count=1)
-                        pos_curves[i].keyframe_points[-1].co = (n, root_motion[i])
-                    motion += Vector(root_motion)
-                for i in range(4):
-                    rot_curves[i].keyframe_points.add(count=1)
-                    rot_curves[i].keyframe_points[-1].co = (n, frame[i])
+                    positions[bone_id] = [root_motion for root_motion, _ in animation]
+            rotations = np.stack([bone_rotations for _, bone_rotations in animation], axis=1)
+            yield f'{model_name}_{sequence.name}', positions * scale, rotations
+
+    import_goldsrc_animations(armature, [f'Bone_{n}' for n in range(len(mdl.bones))], sequences())

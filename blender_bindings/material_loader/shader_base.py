@@ -389,6 +389,7 @@ class ShaderBase:
             image = bpy.data.images.new(texture_name, width=512, height=512, alpha=False)
             image_data = np.full((512 * 512, 4), fill_color, np.float32).flatten()
             image.pixels.foreach_set(image_data.ravel())
+            image['sourceio_missing_texture'] = True
             return image
 
     def load_texture(self, texture_name:TinyPath, texture_path: TinyPath | None = None) -> Optional[bpy.types.Image]:

@@ -102,7 +102,13 @@ Current reproducible benchmark evidence is maintained in
   enabled.
 - Supports one action per animation or compact actions grouped by include
   model.
-- Corrected GoldSrc animation import and Source v49+ frame-animation decoding.
+- Corrected GoldSrc v4, v6 and v10 animation import and Source v49+
+  frame-animation decoding.
+- Rebuilt flex drivers to follow Valve's rule evaluator, with sliders for models
+  that carry no flex UI data.
+- Added all twelve `$detailblendmode` values and `$detailtint`, also to the
+  default Principled VertexLitGeneric path, and `$additive` on
+  LightmappedGeneric.
 
 ## VTF editing
 
@@ -146,6 +152,9 @@ See [Asset authoring](authoring.md).
 - Restored deforming custom normals for armatures and shape keys.
 - Fixed Source 1 rim lighting, flex scaling, default prop poses, and animation
   section rotations.
+- Fixed the colour, brightness, direction and cone of GoldSrc lights.
+- Added Source 2 normals in the `R10G10B10A2` format, and one broken `gameinfo.txt` no
+  longer stops an import.
 - Fixed HDR Source 2 channel order and precision.
 - Fixed Source 2 external mesh morphs and malformed compressed normal pixels.
 - Fixed map VPKs whose internal map name differs from the archive name.

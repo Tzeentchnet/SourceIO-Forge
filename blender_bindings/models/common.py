@@ -14,6 +14,12 @@ from ...library.models.mdl.load_animations import load_all_animations, load_anim
 from .import_animations import import_animations_to_armature
 from ...library.utils import Buffer
 from ...library.shared.content_manager import ContentManager
+from ...logger import SourceLogMan
+
+logger = SourceLogMan().get_logger('Source1::ModelLoader')
+
+# Blender stores driver expressions in a 256 byte buffer and silently cuts longer ones.
+MAX_DRIVER_EXPRESSION = 255
 
 # Deform bones are coloured by side (left blue, right red, centre yellow); the rest by role.
 BONE_SIDE_COLORS = {'L': 'THEME04', 'R': 'THEME01', None: 'THEME09'}
@@ -196,7 +202,7 @@ def create_eyeballs(mdl: Mdl, armature: bpy.types.Object, mesh_obj: bpy.types.Ob
                 nodes['!EYE_LOC'].attribute_name = prop_loc
             if nodes.get('!EYE_ROT'):
                 nodes['!EYE_ROT'].attribute_name = prop_rot
-            if nodes.get('!EYE_LOC'):
+            if nodes.get('!EYE_SCALE'):
                 nodes['!EYE_SCALE'].attribute_name = prop_scale
             if nodes.get('!EYE_Z'):
                 nodes['!EYE_Z'].attribute_name = eyeball_name + '_z_offset'
@@ -359,13 +365,10 @@ def create_flex_drivers(obj, mdl):
     if not obj.data.shape_keys:
         return
     
-    #nway_expr = 'max(min(({0}-{1})/({2}-{1}),({4}-{0})/({4}-{3})),0)'
-    #two_way_0_expr = 'clamp({}*-1)'
-    #two_way_1_expr = 'clamp({})'
-    #upper_eye_expr = '(1-abs(min({}, 0)))*{}*{}'
-    #lower_eye_expr = '(1-abs(max({}, 0)))*(1-{})*{}'
-
     all_exprs: list[tuple[str, tuple]] = mdl.rebuild_flex_rules()
+    if not all_exprs and not mdl.flex_controllers:
+        return
+
     data: bpy.types.Mesh = obj.data
     shape_keys = data.shape_keys
     kb = shape_keys.key_blocks
@@ -410,7 +413,13 @@ def create_flex_drivers(obj, mdl):
 
     add_slider(flex_sort, 'Flex Scale', -10, 10)
 
-    for flex_controller_ui in mdl.flex_ui_controllers:
+    def add_mono_controller(controller, display_name):
+        flexmap[controller.name] = controller_sort = f'{next(tally)}_{controller.name}'
+        make_custom_property(controller_sort, controller.min, controller.max)
+        add_slider(controller_sort, display_name, controller.min, controller.max)
+        return {'type': 0b00, 'controller': controller.name}
+
+    for flex_controller_ui in getattr(mdl, 'flex_ui_controllers', ()):
         flex = dict()
         
         if flex_controller_ui.stereo:
@@ -440,12 +449,8 @@ def create_flex_drivers(obj, mdl):
             slider.R = right_sort
             slider.realvalue = False
         else:
-            flex['type'] = 0b00
             controller = next(filter(lambda a: a.name == flex_controller_ui.controller, mdl.flex_controllers))
-            flexmap[controller.name] = controller_sort = f'{next(tally)}_{controller.name}'
-            flex['controller'] = controller.name
-            make_custom_property(controller_sort, controller.min, controller.max)
-            add_slider(controller_sort, flex_controller_ui.name, controller.min, controller.max)
+            flex = add_mono_controller(controller, flex_controller_ui.name)
         
         if flex_controller_ui.nway_controller:
             flex['type'] |= 0b10
@@ -462,6 +467,11 @@ def create_flex_drivers(obj, mdl):
 
         flexcontrollers[flex_controller_ui.name] = flex
     
+    # Models older than the controller UI block (v32-v39, v2531 and early v44) only list the raw controllers.
+    for controller in mdl.flex_controllers:
+        if controller.name not in flexmap:
+            flexcontrollers[controller.name] = add_mono_controller(controller, controller.name)
+
     obj.data['flexmap'] = flexmap
     obj.data['flexcontrollers'] = flexcontrollers
 
@@ -485,46 +495,33 @@ def create_flex_drivers(obj, mdl):
             de_duped_name = name + '_' + f'{dupe_count:03d}'
             de_duped_self_input = name + '_' + f'{dupe_count+1:03d}'
 
-        expr:str = expr.as_simple()
-        de_duped_inputs = []
-
-        de_duped_vars[de_duped_name] = de_duped_self_input
-        for input, type in sorted(set(inputs), key=lambda a: len(a[0]), reverse=True):
+        # A repeated flex reads the value of the rule before it, which is the next one in this reversed walk.
+        de_duped_vars[name] = de_duped_self_input
+        sources = {}
+        for input, type in inputs:
             if type == 'fetch2':
-                de_duped_var = de_duped_vars.get(input, input)
-                de_duped_inputs.append(
-                    (
-                        de_duped_var,
-                        type
-                    )
-                )
-                expr = expr.replace(input, de_duped_var)
+                sources['flex', input] = de_duped_vars.get(input, input), type
             else:
-                de_duped_inputs.append(
-                    (
-                        input,
-                        type
-                    )
-                )
+                sources['controller', input] = input, type
+        de_duped_inputs = [(de_duped_vars.get(input, input) if type == 'fetch2' else input, type)
+                           for input, type in inputs]
 
         visited_flexes.add(de_duped_name)
-        de_duplicated_exprs.append((de_duped_name, (expr, de_duped_inputs)))
+        de_duplicated_exprs.append((de_duped_name, (expr, de_duped_inputs, sources)))
 
     all_exprs = dict(reversed(de_duplicated_exprs))
 
-    for name, (expr, inputs) in all_exprs.items():
-        #expr = expr.as_simple()
+    for name, (expr, inputs, sources) in all_exprs.items():
         vtally = var_tally()
-        is_kb = False
         if kb.get(name):
             kb[name].driver_remove('value')
             driv = kb[name].driver_add('value')
-            is_kb = True
         else:
             shape_keys[name] = 0.0
             driv = shape_keys.driver_add(f'["{name}"]')
 
-        [driv.modifiers.remove(mod) for mod in driv.modifiers]
+        for modifier in list(driv.modifiers):
+            driv.modifiers.remove(modifier)
         driv = driv.driver
 
         if '_' in name: # likely a combo expression
@@ -584,13 +581,10 @@ def create_flex_drivers(obj, mdl):
                 continue
 
         # normal expressions
-        for input, type in sorted(set(inputs), key=lambda a: len(a[0]), reverse=True):
-            #if input == name and type == 'fetch2':
-            #    expr = expr.replace(input, '1')
-            #    continue
-
+        variable_names = {}
+        for source, (input, type) in sources.items():
             var = driv.variables.new()
-            var.name = next(vtally)
+            var.name = variable_names[source] = next(vtally)
             var.type = 'SINGLE_PROP'
             targ = var.targets[0]
             if type == 'fetch2':
@@ -609,10 +603,7 @@ def create_flex_drivers(obj, mdl):
                 targ.id_type = 'MESH'
                 targ.id = data
                 targ.data_path = f'["{flexmap[input]}"]'
-            
-            expr = expr.replace(input, var.name)
-            
-            
+
         var = driv.variables.new()
         var.name = 'FS'
         var.type = 'SINGLE_PROP'
@@ -620,13 +611,12 @@ def create_flex_drivers(obj, mdl):
         targ.id_type = 'MESH'
         targ.id = data
         targ.data_path = '["{}"]'.format(flexmap['flex_scale'])
-        #print(expr)
-        try:
-            assert len(expr) < 256
-        except AssertionError:
-            print(expr)
-            print(name)
-        #driv.expression = ('clamp' if is_kb else '') + '(' + expr.replace('--', '+') + ')' + '*FS'
-        driv.expression = '(' + expr.replace('--', '+') + ')' + '*FS'
-
-    return
+        expression = f'({expr.as_simple(variable_names)})*FS'
+        if len(expression) > MAX_DRIVER_EXPRESSION:
+            logger.warn(f'Driver of flex {name!r} needs {len(expression)} characters and cannot be created')
+            if kb.get(name):
+                kb[name].driver_remove('value')
+            else:
+                shape_keys.driver_remove(f'["{name}"]')
+            continue
+        driv.expression = expression

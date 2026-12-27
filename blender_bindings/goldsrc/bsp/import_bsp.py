@@ -24,7 +24,7 @@ from ....library.goldsrc.bsp.lumps.texture_data import TextureDataLump
 from ....library.goldsrc.bsp.lumps.texture_info import TextureInfoLump
 from ....library.goldsrc.bsp.lumps.vertex_lump import VertexLump
 from ....library.goldsrc.bsp.structs.texture import TextureInfo
-from ....library.goldsrc.rad import convert_light_value, parse_rad
+from ....library.goldsrc.rad import convert_light_value, get_light_cones, get_light_direction, parse_rad
 from ....library.models.mdl.v10.structs.texture import StudioTexture
 from ....library.shared.content_manager import ContentManager
 from ....library.shared.content_manager.providers.goldsrc_content_provider import GoldSrcWADContentProvider
@@ -389,58 +389,60 @@ class BSP:
                         loader.set_blend_mode('HASHED' if render_mode == 4 else 'BLEND')
                 model_object.data.materials[model_material_index] = mode_mat
 
-    def _get_light_angles(self, entity_data):
-        angles = deg2rad(parse_hammer_vector(entity_data.get('angles', '0 0 0')))
-        if 'pitch' in entity_data:
-            pitch = math.radians(float(entity_data.get('pitch', '-90')))
-            angles[0] = pitch + (math.pi / 2)
-        if 'angle' in entity_data:
-            pitch = math.radians(float(entity_data.get('pitch', '0')))
-            angles[1] = pitch
-        return angles
+    def _get_light_color(self, entity_data) -> tuple[float, float, float, float] | None:
+        if '_light' not in entity_data:
+            return None
+        try:
+            return convert_light_value(parse_hammer_vector(entity_data['_light']))
+        except ValueError:
+            self.logger.warn(f"Ignoring {entity_data['classname']} with bad _light {entity_data['_light']!r}")
+            return None
+
+    def _get_light_rotation(self, entity_data):
+        target = self.get_entity_by_target_name(entity_data['target']) if entity_data.get('target') else None
+        target_origin = parse_hammer_vector(target['origin']) if target and 'origin' in target else None
+        # Blender lights shine along their local -Z axis.
+        return Vector(get_light_direction(entity_data, target_origin)).to_track_quat('-Z', 'Y').to_euler()
 
     def load_light_spot(self, entity_class: str, entity_data: dict[str, Any], type_collection_name: str):
+        light_color = self._get_light_color(entity_data)
+        if light_color is None:
+            return
+        *color, watts = light_color
         entity_collection = self.get_collection(entity_class, type_collection_name)
         origin = parse_hammer_vector(entity_data.get('origin', '0 0 0')) * self.scale
-        angles = self._get_light_angles(entity_data)
-
-        color = parse_hammer_vector(entity_data['_light'])
-        *color, watts = convert_light_value(color)
-        inner_cone = float(entity_data.get('_cone2', 60))
-        cone = float(entity_data.get('_cone', 60))
-        inner_cone = (cone or inner_cone) * 2
-        radius = 1
+        inner_cone, outer_cone = get_light_cones(entity_data)
         light = self._load_lights(entity_data.get('targetname', f'{entity_class}'),
-                                  'SPOT', watts * 100, color, inner_cone, radius,
+                                  'SPOT', watts * 100, color, outer_cone * 2, 1,
                                   parent_collection=entity_collection, entity=entity_data)
+        light.data.spot_blend = 1 - inner_cone / outer_cone
         light.location = origin
-        light.rotation_euler = angles
+        light.rotation_euler = self._get_light_rotation(entity_data)
 
     def load_light(self, entity_class, entity_data, type_collection_name: str):
-        if "_light" not in entity_data:
+        light_color = self._get_light_color(entity_data)
+        if light_color is None:
             return
+        *color, watts = light_color
         entity_collection = self.get_collection(entity_class, type_collection_name)
         origin = parse_hammer_vector(entity_data.get('origin', '0 0 0')) * self.scale
-        color = parse_hammer_vector(entity_data['_light'])
-        *color, watts = convert_light_value(color)
         light = self._load_lights(entity_data.get('targetname', f'{entity_class}'),
                                   'POINT', watts * 100, color, 0.1,
                                   parent_collection=entity_collection, entity=entity_data)
         light.location = origin
 
     def load_light_environment(self, entity_class, entity_data, type_collection_name: str):
-        if "_light" not in entity_data:
+        light_color = self._get_light_color(entity_data)
+        if light_color is None:
             return
+        *color, watts = light_color
         entity_collection = self.get_collection(entity_class, type_collection_name)
         origin = parse_hammer_vector(entity_data.get('origin', '0 0 0')) * self.scale
-        angles = self._get_light_angles(entity_data)
-        color = parse_hammer_vector(entity_data['_light'])
-        *color, watts = convert_light_value(color)
         light = self._load_lights(entity_data.get('targetname', f'{entity_class}'),
                                   'SUN', watts, Vector(color) * 100, 0.1,
                                   parent_collection=entity_collection, entity=entity_data)
         light.location = origin
-        light.rotation_euler = angles
+        light.rotation_euler = self._get_light_rotation(entity_data)
 
     def _load_lights(self, name, light_type, watts, color, core_or_size=0.0, radius=0.25,
                      parent_collection=None,

@@ -1,309 +1,216 @@
-import abc
+"""Flex rule expression tree.
+
+``as_simple`` renders a node as a Blender driver expression. ``names`` maps ``('controller', name)`` and
+``('flex', name)`` to driver variable names; without it the source names are used, which is only for display.
+"""
+
 
 class Value:
+    # Binding strength of the rendered text: 1 for sums and signs, 2 for products, 3 for atoms and calls.
+    precedence = 3
+
     def __hash__(self):
         return hash(self.value)
 
     def __eq__(self, o: object) -> bool:
-        if isinstance(o, self.__class__):
-            o: Value
-            return self.value == o.value
-        else:
-            return False
+        return isinstance(o, self.__class__) and self.value == o.value
 
-    def __init__(self, value, ):
+    def __init__(self, value):
         self.value = value
 
     def __repr__(self):
-        if self.value % 1 == 0.0:
-            return f'{int(self.value)}'
-        return f'{self.value:.4}'
+        return f'{self.value:.6g}'
 
-    def as_simple(self):
-        return str(self)
+    def as_simple(self, names=None) -> str:
+        return f'{self.value:.6g}'
 
 
 class Function:
+    precedence = 3
+
     def __hash__(self) -> int:
-        return hash(sum(map(hash, self.values)))
+        return hash((self.__class__, *self.values))
 
     def __eq__(self, o: object) -> bool:
-        if isinstance(o, self.__class__):
-            o: Function
-            return len(self.values) == len(o.values) and all(a == b for (a, b) in zip(self.values, o.values))
-        else:
-            return False
+        return isinstance(o, self.__class__) and self.values == o.values
 
     def __init__(self, *values):
         self.values: list = list(values)
 
-    def as_simple(self):
-        return "Implement me"
+    def __repr__(self):
+        return f'{self.__class__.__name__}({", ".join(map(str, self.values))})'
+
+    def as_simple(self, names=None) -> str:
+        raise NotImplementedError
 
 
 class Expr:
+    """Binary operation. ``left`` is the top of the stack, so it is the second operand of the operation."""
+    precedence = 1
+
     def __hash__(self) -> int:
-        return hash(self.left) + hash(self.right)
+        return hash((self.__class__, self.left, self.right))
 
     def __eq__(self, o: object) -> bool:
-        if isinstance(o, self.__class__):
-            o: Expr
-            return self.left == o.left and self.right == o.right
-        else:
-            return False
+        return isinstance(o, self.__class__) and self.left == o.left and self.right == o.right
 
-    def __init__(self, lhs, rhs, ):
+    def __init__(self, lhs, rhs):
         self.left = lhs
         self.right = rhs
 
-    @abc.abstractmethod
-    def as_simple(self):
-        pass
+    def __repr__(self):
+        return self.as_simple()
 
-format_classes = (Value, Function, Expr)
+    def as_simple(self, names=None) -> str:
+        raise NotImplementedError
+
+
+def _render(value, names, precedence=0) -> str:
+    """Render an operand, parenthesised when it binds weaker than its context needs."""
+    text = value.as_simple(names)
+    own = 1 if text.startswith('-') else value.precedence
+    return f'({text})' if own < precedence else text
 
 
 class Neg(Value):
-    def __repr__(self):
-        return f'(-{self.value})'
-
-    def as_simple(self):
-        arg1 = self.value.as_simple() if isinstance(self.value, format_classes) else f'({self.value})'
-        return f'(-{arg1})'
-
-
-class FetchController(Value):
-
-    def __init__(self, value, stereo=False):
-        self.stereo = stereo
-        super().__init__(value)
+    precedence = 1
 
     def __repr__(self):
-        return f'{self.value.replace(" ", "_")}'
+        return self.as_simple()
 
-    def as_simple(self):
-        name = f'{self.value.replace(" ", "_")}'
-        #if self.stereo and name.startswith('right_'):
-        #    name = name[6:]
-        #if self.stereo and name.startswith('left_'):
-        #    name = name[5:]
-        return name
+    def as_simple(self, names=None):
+        return f'-{_render(self.value, names, 2)}'
 
 
-class FetchFlex(Value):
+class _Fetch(Value):
+    kind = None
+
     def __repr__(self):
-        return f'{self.value.replace(" ", "_")}'
+        return self.value.replace(" ", "_")
 
-    def as_simple(self):
-        return f'{self.value.replace(" ", "_")}'
+    def as_simple(self, names=None):
+        return repr(self) if names is None else names[self.kind, self.value]
+
+
+class FetchController(_Fetch):
+    kind = 'controller'
+
+
+class FetchFlex(_Fetch):
+    kind = 'flex'
 
 
 class Add(Expr):
-    def __repr__(self):
-        arg1 = self.left if isinstance(self.left, format_classes) else f'({self.left})'
-        arg2 = self.right if isinstance(self.right, format_classes) else f'({self.right})'
-        return f'{arg2}+{arg1}'
-
-    def as_simple(self):
-        arg1 = self.left.as_simple() if isinstance(self.left, format_classes) else f'({self.left})'
-        arg2 = self.right.as_simple() if isinstance(self.right, format_classes) else f'({self.right})'
-        return f'{arg2}+{arg1}'
+    def as_simple(self, names=None):
+        return f'{_render(self.right, names, 1)}+{_render(self.left, names, 2)}'
 
 
 class Sub(Expr):
-    def __repr__(self):
-        arg1 = self.left if isinstance(self.left, format_classes) else f'({self.left})'
-        arg2 = self.right if isinstance(self.right, format_classes) else f'({self.right})'
-        return f'{arg2}-{arg1}'
-
-    def as_simple(self):
-        arg1 = self.left.as_simple() if isinstance(self.left, format_classes) else f'({self.left})'
-        arg2 = self.right.as_simple() if isinstance(self.right, format_classes) else f'({self.right})'
-        return f'{arg2}-{arg1}'
+    def as_simple(self, names=None):
+        return f'{_render(self.right, names, 1)}-{_render(self.left, names, 2)}'
 
 
 class Mul(Expr):
-    def __repr__(self):
-        arg1 = self.left if isinstance(self.left, format_classes) else f'({self.left})'
-        arg2 = self.right if isinstance(self.right, format_classes) else f'({self.right})'
-        return f'({arg2})*{arg1}'
+    precedence = 2
 
-    def as_simple(self):
-        arg1 = self.left.as_simple() if isinstance(self.left, format_classes) else f'({self.left})'
-        arg2 = self.right.as_simple() if isinstance(self.right, format_classes) else f'({self.right})'
-        if not isinstance(self.left, Value):
-            arg1 = f'({arg1})'
-        if not isinstance(self.right, Value):
-            arg2 = f'({arg2})'
-        return f'{arg2}*{arg1}'
+    def as_simple(self, names=None):
+        return f'{_render(self.right, names, 2)}*{_render(self.left, names, 2)}'
 
 
 class Div(Expr):
-    def __repr__(self):
-        arg1 = self.left if isinstance(self.left, format_classes) else f'({self.left})'
-        arg2 = self.right if isinstance(self.right, format_classes) else f'({self.right})'
-        return f'{arg2}/{arg1}'
+    precedence = 3  # always rendered in parentheses
 
-    def as_simple(self):
-        arg1 = self.left.as_simple() if isinstance(self.left, format_classes) else f'({self.left})'
-        arg2 = self.right.as_simple() if isinstance(self.right, format_classes) else f'({self.right})'
-        if not isinstance(self.right, Value):
-            arg2 = f'({arg2})'
-        # arg1 will always be enclosed in parentheses
-        return f'{arg2}/({arg1}+1e-16)' # avoid division by zero
-    
+    def as_simple(self, names=None):
+        divisor = _render(self.left, names, 3)
+        # The engine returns 0 for a divisor that is not clearly positive.
+        return f'({_render(self.right, names, 2)}/{divisor} if {divisor}>0.0001 else 0)'
 
 
-class CustomFunction(Function):
-    def __init__(self, function_name: str, *values):
-        super().__init__(*values)
-        self.function_name = function_name
+class Remap(Function):
+    """RemapValClamped(value, minimum, maximum, 0, 1)."""
 
-    def __repr__(self) -> str:
-        return f'{self.function_name}({", ".join(map(str, self.values))})'
+    def __init__(self, value, minimum: float, maximum: float):
+        super().__init__(value, minimum, maximum)
 
+    def as_simple(self, names=None):
+        value, minimum, maximum = self.values
+        text = _render(value, names, 1)
+        if minimum == maximum:
+            return f'(1 if {text}>={maximum:.6g} else 0)'
+        if minimum:
+            text = f'({text}{-minimum:+.6g})'
+        if maximum - minimum != 1:
+            text = f'{text}/{Value(maximum - minimum).as_simple()}'
+        return f'clamp({text})'
 
-class RClamp(Function):
-    def as_simple(self):
-        arg0 = self.values[0].as_simple() if isinstance(self.values[0], format_classes) else f'({self.values[0]})'
-        arg1 = self.values[1].as_simple() if isinstance(self.values[1], format_classes) else f'({self.values[1]})'
-        arg2 = self.values[2].as_simple() if isinstance(self.values[2], format_classes) else f'({self.values[2]})'
-        arg3 = self.values[3].as_simple() if isinstance(self.values[3], format_classes) else f'({self.values[3]})'
-        arg4 = self.values[4].as_simple() if isinstance(self.values[4], format_classes) else f'({self.values[4]})'
-        return f'RemapValClamped({arg0}, {arg1}, {arg2}, {arg3}, {arg4})'
-
-    def __repr__(self) -> str:
-        return f'rclamped({self.values[0]}, {self.values[1]}, {self.values[2]}, {self.values[3]}, {self.values[4]})'
-
-
-class Clamp(Function):
-    def as_simple(self):
-        arg0 = self.values[0].as_simple() if isinstance(self.values[0], format_classes) else f'{self.values[0]}'
-        arg1 = self.values[1].as_simple() if isinstance(self.values[1], format_classes) else f'{self.values[1]}'
-        arg2 = self.values[2].as_simple() if isinstance(self.values[2], format_classes) else f'{self.values[2]}'
-        return f'min(max({arg0}, {arg1}), {arg2})'
-
-    def __repr__(self) -> str:
-        return f'clamp({self.values[0]},{self.values[1]},{self.values[2]})'
 
 class TwoWay0(Function):
-    def as_simple(self):
-        arg0 = self.values[0].as_simple() if isinstance(self.values[0], format_classes) else f'{self.values[0]}'
-        return f'clamp({arg0}*-1)'
-    def __repr__(self) -> str:
-        return f'clamp({self.values[0]}*-1)'
-    
+    def as_simple(self, names=None):
+        return f'clamp({_render(self.values[0], names, 2)}*-1)'
+
+
 class TwoWay1(Function):
-    def as_simple(self):
-        arg0 = self.values[0].as_simple() if isinstance(self.values[0], format_classes) else f'{self.values[0]}'
-        return f'clamp({arg0})'
-    def __repr__(self) -> str:
-        return f'clamp({self.values[0]})'
+    def as_simple(self, names=None):
+        return f'clamp({_render(self.values[0], names)})'
+
 
 class LowerEye(Function):
-    def as_simple(self):
-        eyes, multi, flex = self.values
-        eyes = eyes.as_simple() if isinstance(eyes, format_classes) else f'{eyes}'
-        multi = multi.as_simple() if isinstance(multi, format_classes) else f'{multi}'
-        flex = flex.as_simple() if isinstance(flex, format_classes) else f'{flex}'
-        return f'(1-abs(max({eyes}/45, 0)))*({multi}+1)/2*({flex}+1)/2'
-    
-    def __repr__(self):
-        eyes, multi, flex = self.values
-        eyes = eyes.as_simple() if isinstance(eyes, format_classes) else f'{eyes}'
-        multi = multi.as_simple() if isinstance(multi, format_classes) else f'{multi}'
-        flex = flex.as_simple() if isinstance(flex, format_classes) else f'{flex}'
-        return f'LowerEye({eyes}, {multi}, {flex})'
-    
+    """Lower eyelid from normalised (0..1) eyes up/down (or None), close lid V and close lid."""
+    precedence = 2
+
+    def as_simple(self, names=None):
+        eyes, close_lid_v, close_lid = self.values
+        # (1 - max(eyes, 0)) with eyes remapped from 0..1 to -1..1
+        look = '' if eyes is None else f'min(2-2*{_render(eyes, names, 2)},1)*'
+        return f'{look}(1-{_render(close_lid_v, names, 2)})*{_render(close_lid, names, 2)}'
+
+
 class UpperEye(Function):
-    def as_simple(self):
-        eyes, multi, flex = self.values
-        eyes = eyes.as_simple() if isinstance(eyes, format_classes) else f'{eyes}'
-        multi = multi.as_simple() if isinstance(multi, format_classes) else f'{multi}'
-        flex = flex.as_simple() if isinstance(flex, format_classes) else f'{flex}'
-        return f'(1-abs(min({eyes}/45, 0)))*({multi}-1)/-2*({flex}+1)/2'
-    
-    def __repr__(self):
-        eyes, multi, flex = self.values
-        eyes = eyes.as_simple() if isinstance(eyes, format_classes) else f'{eyes}'
-        multi = multi.as_simple() if isinstance(multi, format_classes) else f'{multi}'
-        flex = flex.as_simple() if isinstance(flex, format_classes) else f'{flex}'
-        return f'UpperEye({eyes}, {multi}, {flex})'
+    """Upper eyelid from normalised (0..1) eyes up/down (or None), close lid V and close lid."""
+    precedence = 2
+
+    def as_simple(self, names=None):
+        eyes, close_lid_v, close_lid = self.values
+        # (1 + min(eyes, 0)) with eyes remapped from 0..1 to -1..1
+        look = '' if eyes is None else f'min(2*{_render(eyes, names, 2)},1)*'
+        return f'{look}{_render(close_lid_v, names, 2)}*{_render(close_lid, names, 2)}'
+
 
 class NWay(Function):
+    """One step of a multi-control: ramps up from x to y, holds to z and ramps down to w, times flex_cnt."""
+    precedence = 2
 
-    def __init__(self, *values):
-        super().__init__(*values)
-
-    def as_simple(self):
+    def as_simple(self, names=None):
         multi_cnt, flex_cnt, f_x, f_y, f_z, f_w = self.values
-        f_x = f_x.as_simple() if isinstance(f_x, format_classes) else f'{f_x}'
-        f_y = f_y.as_simple() if isinstance(f_y, format_classes) else f'{f_y}'
-        f_z = f_z.as_simple() if isinstance(f_z, format_classes) else f'{f_z}'
-        f_w = f_w.as_simple() if isinstance(f_w, format_classes) else f'{f_w}'
-        multi_cnt = multi_cnt.as_simple() if isinstance(multi_cnt, format_classes) else f'{multi_cnt}'
-        flex_cnt = flex_cnt.as_simple() if isinstance(flex_cnt, format_classes) else f'{flex_cnt}'
-
-        return 'max(min(({0}-{1})/({2}-{1}),({4}-{0})/({4}-{3})),0)*{5}'.format(multi_cnt, f_x, f_y, f_z, f_w, flex_cnt)
-
-        greater_than_x = f"min(1, (-min(0, ({f_x} - {multi_cnt} ))))"
-        less_than_y = f"min(1, (-min(0, ({multi_cnt} - ({f_y})))))"
-        remap_x = f"min(max(({flex_cnt} - {f_x}) / ({f_y} - ({f_x}) ), 0), 1)"
-        greater_than_equal_y = f"-(min(1, (-min(0, ({multi_cnt} - ({f_y}))))) - 1)"
-        less_than_equal_z = f"-(min(1, (-min(0, ({f_z} - {multi_cnt})))) - 1)"
-        greater_than_z = f"min(1, (-min(0, ({f_z} - {multi_cnt}))))"
-        less_than_w = f"min(1, (-min(0, ({multi_cnt} - ({f_w})))))"
-        remap_z = f"(1 - (min(max(({multi_cnt} - ({f_z})) / ({f_w} - ({f_z})), 0), 1)))"
-
-        fl_value = f"(({greater_than_x} * {less_than_y}) * {remap_x}) + ({greater_than_equal_y} * {less_than_equal_z}) + (({greater_than_z} * {less_than_w}) * {remap_z})"
-
-        return f"(({fl_value}) * ({flex_cnt}))"
-        # return f'NWay({self.values[0]},{self.values[1]},{self.values[2]},{self.values[3]},{self.values[4], {self.values[5]} })'
-
-    def __repr__(self) -> str:
-        return f'nway({self.values[0]},{self.values[1]},{self.values[2]},{self.values[3]},{self.values[4], {self.values[5]} })'
+        multi = _render(multi_cnt, names, 2)
+        x, y, z, w = (_render(value, names, 2) for value in (f_x, f_y, f_z, f_w))
+        up = f'(1 if {multi}>{x} else 0)' if f_x == f_y else f'({multi}-{x})/({y}-{x})'
+        down = f'(1 if {multi}<{w} else 0)' if f_z == f_w else f'({w}-{multi})/({w}-{z})'
+        return f'max(min({up},{down},1),0)*{_render(flex_cnt, names, 2)}'
 
 
 class Max(Function):
-    def __repr__(self):
-        arg1 = self.values[0] if isinstance(self.values[0], format_classes) else f'({self.values[0]})'
-        arg2 = self.values[1] if isinstance(self.values[1], format_classes) else f'({self.values[1]})'
-        return f'max({arg1},{arg2})'
-
-    def as_simple(self):
-        arg1 = self.values[0].as_simple() if isinstance(self.values[0], format_classes) else f'({self.values[0]})'
-        arg2 = self.values[1].as_simple() if isinstance(self.values[1], format_classes) else f'({self.values[1]})'
-        return f'max({arg1},{arg2})'
+    def as_simple(self, names=None):
+        return f'max({",".join(_render(value, names) for value in self.values)})'
 
 
 class Min(Function):
-    def __repr__(self):
-        arg1 = self.values[0] if isinstance(self.values[0], format_classes) else f'({self.values[0]})'
-        arg2 = self.values[1] if isinstance(self.values[1], format_classes) else f'({self.values[1]})'
-
-        return f'min({arg1},{arg2})'
-
-    def as_simple(self):
-        arg1 = self.values[0].as_simple() if isinstance(self.values[0], format_classes) else f'({self.values[0]})'
-        arg2 = self.values[1].as_simple() if isinstance(self.values[1], format_classes) else f'({self.values[1]})'
-        return f'min({arg1},{arg2})'
+    def as_simple(self, names=None):
+        return f'min({",".join(_render(value, names) for value in self.values)})'
 
 
 class Combo(Function):
-    def __repr__(self):
-        return f'combo({", ".join(map(str, self.values))})'
+    precedence = 2
 
-    def as_simple(self):
-        args = map(lambda x: x.as_simple() if isinstance(x, format_classes) else f'({x})', self.values)
-        return f'({"*".join(args)})'
+    def as_simple(self, names=None):
+        return '*'.join(_render(value, names, 2) for value in self.values)
 
 
 class Dominator(Function):
-    def __repr__(self):
-        return f'dom({self.values[0]}, {", ".join(map(str, self.values[1:]))})'
+    """The last value, suppressed by the product of the others."""
+    precedence = 2
 
-    def as_simple(self):
-        arg1 = self.values[-1].as_simple() if isinstance(self.values[-1], format_classes) else f'({self.values[-1]})'
-        args = map(lambda x: x.as_simple() if isinstance(x, format_classes) else f'({x})', self.values[:-1])
-        #return f'((1-{arg1})*{"*".join(args)})'
-        return f'{arg1}*' + '*'.join([f'(1-{var})' for var in args])
+    def as_simple(self, names=None):
+        *dominators, value = self.values
+        product = '*'.join(_render(dominator, names, 2) for dominator in dominators)
+        return f'{_render(value, names, 2)}*(1-{product})'

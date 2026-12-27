@@ -2,7 +2,6 @@ from typing import Collection
 
 from .source1 import Source1Detector
 from ..provider import ContentProvider
-from ..providers.source1_gameinfo_provider import Source1GameInfoProvider
 from ..providers.vpk_provider import VPKContentProvider
 from ....utils import backwalk_file_resolver, TinyPath
 
@@ -28,7 +27,7 @@ class InfraDetector(Source1Detector):
         providers = set()
         initial_mod_gi_path = backwalk_file_resolver(path, "gameinfo.txt")
         if initial_mod_gi_path is not None:
-            cls.add_provider(Source1GameInfoProvider(initial_mod_gi_path), providers)
+            cls.add_gameinfo(initial_mod_gi_path, providers)
         for vpk_path in initial_mod_gi_path.parent.glob("*.vpk"):
             with vpk_path.open("rb") as f:
                 if f.read(4) != b"\x34\x12\xAA\x55":
@@ -37,7 +36,7 @@ class InfraDetector(Source1Detector):
 
         infra_mod_gi_path = infra_root / "infra/gameinfo.txt"
         if initial_mod_gi_path != infra_mod_gi_path:
-            cls.add_provider(Source1GameInfoProvider(infra_mod_gi_path), providers)
+            cls.add_gameinfo(infra_mod_gi_path, providers)
         for vpk_path in infra_mod_gi_path.parent.glob("*.vpk"):
             with vpk_path.open("rb") as f:
                 if f.read(4) != b"\x34\x12\xAA\x55":

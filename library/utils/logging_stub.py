@@ -78,10 +78,10 @@ class BPYLogger:
         sys.stdout.flush()
 
     def error(self, message):
-        self._filter.function or _get_caller_function()
+        self._filter.function = _get_caller_function()
         self._logger.error(message)
         sys.stdout.flush()
 
     def exception(self, message, exception=None):
-        self._filter.function or _get_caller_function()
-        self._logger.exception(message, exc_info=exception)
+        self._filter.function = _get_caller_function()
+        self._logger.exception(message, exc_info=exception or sys.exc_info()[1])

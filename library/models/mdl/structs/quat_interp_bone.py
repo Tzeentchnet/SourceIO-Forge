@@ -7,7 +7,7 @@ from ....utils import Buffer
 
 @dataclass(slots=True)
 class QuatInterpRuleInfo:
-    inverse_tolerance_angle: int
+    inverse_tolerance_angle: float
     trigger: Vector4[float]
     pos: Vector3[float]
     quat: Vector4[float]
@@ -28,11 +28,13 @@ class QuatInterpRule:
 
     @classmethod
     def from_buffer(cls, buffer: Buffer):
+        start_offset = buffer.tell()
         control_bone_index = buffer.read_uint32()
         trigger_count = buffer.read_uint32()
         trigger_offset = buffer.read_uint32()
         if trigger_count and trigger_offset:
-            triggers = [QuatInterpRuleInfo.from_buffer(buffer) for _ in range(trigger_count)]
+            with buffer.read_from_offset(start_offset + trigger_offset):
+                triggers = [QuatInterpRuleInfo.from_buffer(buffer) for _ in range(trigger_count)]
         else:
             triggers = []
         return cls(control_bone_index, triggers)

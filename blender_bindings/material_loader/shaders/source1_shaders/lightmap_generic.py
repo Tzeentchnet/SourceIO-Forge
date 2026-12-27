@@ -49,10 +49,14 @@ class LightmapGeneric(DetailSupportMixin, Source1ShaderBase):
     """
     SHADER = 'lightmappedgeneric'
     DETAIL_SRGB_MODES = frozenset({1})
+    DETAIL_TINT_IS_GAMMA = False
 
     #: ``worldvertextransition.cpp`` sets ``m_nAlphaTestReference = -1``, i.e. the
     #: parameter does not exist for that shader. Subclasses can opt out.
     SUPPORTS_ALPHATESTREFERENCE = True
+
+    #: Alpha that scales the light an ``$additive`` material adds; None adds all of it.
+    _additive_alpha = None
 
     #: Socket carrying the *blended* base alpha, when a subclass builds one.
     #: The SDK's ``$basealphaenvmapmask`` reads ``1.0 - blendedAlpha``, not layer 1's
@@ -119,6 +123,10 @@ class LightmapGeneric(DetailSupportMixin, Source1ShaderBase):
     @property
     def translucent(self):
         return self._bool_property('$translucent')
+
+    @property
+    def additive(self):
+        return self._bool_property('$additive')
 
     @property
     def selfillum(self):
@@ -249,6 +257,18 @@ class LightmapGeneric(DetailSupportMixin, Source1ShaderBase):
             self._setup_selfillum(shader, albedo_output, basetexture_node)
 
         self._setup_envmap(shader, basetexture_node, bumpmap_node, uv_node, uv_out)
+        self._finish_surface(shader)
+
+    def _finish_surface(self, shader):
+        """Splice what happens after lighting in front of the material output."""
+        surface = shader.outputs['BSDF']
+        receivers = [link.to_socket for link in surface.links]
+        final = self.apply_post_lighting(surface)
+        if self.additive:
+            final = self.additive_blend(final, self._additive_alpha)
+        if final != surface:
+            for receiver in receivers:
+                self.connect_nodes(final, receiver)
 
     def _build_uv_chain(self):
         """Return ``(uv_node, uv_out)`` -- the texture coordinates every layer shares.
@@ -310,8 +330,9 @@ class LightmapGeneric(DetailSupportMixin, Source1ShaderBase):
             else:
                 self.connect_nodes(bs_socket, color_mix.inputs[MIX_A])
                 self.connect_nodes(bs_socket2, color_mix.inputs[MIX_B])
-                albedo_output, _ = self.handle_detail(shader.inputs['Base Color'], albedo_output,
-                                                     uv_node=uv_node)
+                # SDK: the blend only touches rgb, so the detail still sees layer 1's alpha.
+                albedo_output, _ = self.handle_detail(shader.inputs['Base Color'], albedo_output, uv_node=uv_node,
+                                                      base_alpha=basetexture_node.outputs['Alpha'])
         else:
             self.connect_nodes(bs_socket, color_mix.inputs[MIX_A])
             self.connect_nodes(bs_socket2, color_mix.inputs[MIX_B])
@@ -431,18 +452,20 @@ class LightmapGeneric(DetailSupportMixin, Source1ShaderBase):
 
         if self.alphatest:
             self.set_blend_mode('HASHED')
-            self.connect_nodes(self.insert_alpha_clip(basetexture_node.outputs['Alpha'], self.alphatestreference),
-                               shader.inputs['Alpha'])
-            return
+            alpha = self.insert_alpha_clip(basetexture_node.outputs['Alpha'], self.alphatestreference)
         elif self.translucent:
             self.set_blend_mode('BLEND')
             self.bpy_material.use_backface_culling = True
             self.bpy_material.use_transparency_overlap = False
+            alpha = basetexture_node.outputs['Alpha']
         else:
             # Fully opaque: alpha is not a blend factor here.
             return
 
-        self.connect_nodes(basetexture_node.outputs['Alpha'], shader.inputs['Alpha'])
+        if self.additive:
+            self._additive_alpha = alpha
+        else:
+            self.connect_nodes(alpha, shader.inputs['Alpha'])
 
     def _setup_selfillum(self, shader, albedo_output, basetexture_node):
         """SDK: ``diffuse = lerp( diffuse, $selfillumtint * albedo, baseColor.a )``.

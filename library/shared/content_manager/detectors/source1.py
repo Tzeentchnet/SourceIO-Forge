@@ -5,7 +5,6 @@ from typing import Type, Collection
 from .content_detector import ContentDetector
 from ..provider import ContentProvider
 from ..providers.loose_files import LooseFilesContentProvider
-from ..providers.source1_gameinfo_provider import Source1GameInfoProvider
 from ..providers.vpk_provider import VPKContentProvider
 from ....utils import backwalk_file_resolver, TinyPath
 from .....logger import SourceLogMan
@@ -56,7 +55,7 @@ class Source1Detector(ContentDetector):
         providers = set()
         initial_mod_gi_path = backwalk_file_resolver(path, "gameinfo.txt")
         if initial_mod_gi_path is not None:
-            cls.add_provider(Source1GameInfoProvider(initial_mod_gi_path), providers)
+            cls.add_gameinfo(initial_mod_gi_path, providers)
         cls.register_common(game_root, providers)
         return providers, game_root
 

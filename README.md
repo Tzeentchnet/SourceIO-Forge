@@ -69,6 +69,7 @@ SourceIO Forge requires **Blender 5.2 or newer**.
 3. Choose *Install from Disk...* and select the downloaded zip.
 
 Packages are available for Windows x64, Linux x64, macOS x64, and macOS arm64.
+The macOS packages are currently built for macOS 26 or newer.
 Installing the repository as a legacy add-on remains supported for development
 checkouts. See [Development and testing](docs/development.md) to build packages
 from source.

@@ -1,5 +1,4 @@
 from ..materials import get_model_material_names, resolve_model_material
-from typing import Union
 from collections import defaultdict
 
 import bpy
@@ -12,8 +11,6 @@ from ....library.models.mdl.structs.header import StudioHDRFlags
 from ....library.models.mdl.materials import get_model_material_for_slot
 from ....library.models.mdl.structs.model import ModelV2531
 from ....library.models.mdl.v2531.mdl_file import MdlV2531
-from ....library.models.mdl.v36.mdl_file import MdlV36
-from ....library.models.mdl.flex_expressions import *
 from ....library.source1.vmt import VMT
 from ...utils.fast_mesh import FastMesh, set_vertex_weights
 from ...shared.model_container import ModelContainer
@@ -25,7 +22,7 @@ from ...material_loader.material_loader import (
 )
 from ....library.models.vtx.v107.vtx import Vtx
 from ....library.models.vvc import Vvc
-from ..common import merge_meshes, create_eyeballs
+from ..common import create_eyeballs, create_flex_drivers, merge_meshes
 from ....logger import SourceLogMan
 from ....library.utils.tiny_path import TinyPath
 
@@ -94,18 +91,20 @@ def import_model(content_manager: ContentManager, mdl: MdlV2531, vtx: Vtx,
 
             indices_array = np.array(indices_array, dtype=np.uint32)
             vertices = model_vertices[vtx_vertices]
-            vertex_data = vertices['vertex']
+
+            # Vertex types 1 and 2 store positions quantised to the model's scale and offset.
+            positions = model_vertices['vertex'].astype(np.float32)
+            if model.vtype == 2:
+                positions /= 255.0
+            if model.vtype in (1, 2):
+                positions = positions * np.asarray(model.vscale, np.float32) + np.asarray(model.voffset, np.float32)
 
             if model.vtype == 1:
                 normals = vertices['normal']
-                vertex_data = vertex_data.astype(np.float32) * np.asarray(model.vscale, np.float32) + np.asarray(
-                    model.voffset, np.float32)
                 normals = normals.astype(np.float32) / 255
                 uvs = np.hstack([vertices["u"], vertices["v"]])
                 uvs = uvs.astype(np.float32) / 255
             elif model.vtype == 2:
-                vertex_data = (vertex_data.astype(np.float32) / 255.0) * np.asarray(model.vscale, np.float32) + np.asarray(
-                    model.voffset, np.float32)
                 normals = np.hstack([vertices["normal.xy"], vertices["normal.z"]])
                 normals = normals.astype(np.float32) / 255
                 uvs = np.hstack([vertices["u"], vertices["v"]])
@@ -113,7 +112,7 @@ def import_model(content_manager: ContentManager, mdl: MdlV2531, vtx: Vtx,
             else:
                 normals = vertices['normal']
                 uvs = vertices['uv']
-            mesh_data.from_pydata(vertex_data * scale, [], np.flip(indices_array).reshape((-1, 3)), shade_flat=False)
+            mesh_data.from_pydata(positions[vtx_vertices] * scale, [], np.flip(indices_array).reshape((-1, 3)), shade_flat=False)
             mesh_data.update()
 
             mesh_data.set_custom_normals(normals)
@@ -149,22 +148,24 @@ def import_model(content_manager: ContentManager, mdl: MdlV2531, vtx: Vtx,
 
                 weight_groups = {bone.name: mesh_obj.vertex_groups.new(name=bone.name) for bone in mdl.bones}
 
-                set_vertex_weights([weight_groups[bone.name] for bone in mdl.bones], vertices["bone_id"], vertices["weight"])
+                if model.vtype == 0:
+                    set_vertex_weights([weight_groups[bone.name] for bone in mdl.bones], vertices["bone_id"],
+                                       vertices["weight"] / 255)
+                else:
+                    # Compressed vertices store no influences, they all belong to the first bone.
+                    weight_groups[mdl.bones[0].name].add(range(len(vertices)), 1.0, 'REPLACE')
 
-                mesh_obj.shape_key_add(name='base')
+                if model.has_flexes:
+                    mesh_obj.shape_key_add(name='base')
                 for mesh in model.meshes:
                     for flex in mesh.flexes:
+                        if flex.vertex_animations is None:
+                            continue
                         flex_name = mdl.flex_names[flex.flex_desc_index]
                         shape_key = mesh_data.shape_keys.key_blocks.get(flex_name, None) or mesh_obj.shape_key_add(
                             name=flex_name)
                         shape_key.value = 0.0
-                        flex_vertices = model_vertices["vertex"].copy()
-                        if model.vtype > 0:
-                            flex_vertices = (
-                                vertex_data.astype(np.float32) *
-                                np.asarray(model.vscale, np.float32) +
-                                np.asarray(model.voffset, np.float32)
-                            )
+                        flex_vertices = positions.copy()
                         flex_deltas = flex.vertex_animations
                         vertex_indices = flex_deltas['index'].reshape(-1) + mesh.vertex_index_start
 
@@ -186,48 +187,7 @@ def import_model(content_manager: ContentManager, mdl: MdlV2531, vtx: Vtx,
     return ModelContainer(objects, bodygroups, [], attachments, armature, None)
 
 
-def create_flex_drivers(obj, mdl: MdlV36):
-    all_exprs = mdl.rebuild_flex_rules()
-    for controller in mdl.flex_controllers:
-        obj.shape_key_add(name=controller.name)
-
-    def parse_expr(expr: Union[Value, Expr, Function], driver, shape_key_block):
-        if expr.__class__ in [FetchController, FetchFlex]:
-            expr: Value = expr
-            logger.info(f"Parsing {expr} value")
-            if driver.variables.get(expr.value, None) is not None:
-                return
-            var = driver.variables.new()
-            var.name = expr.value
-            var.targets[0].id_type = 'KEY'
-            var.targets[0].id = shape_key_block
-            var.targets[0].data_path = "key_blocks[\"{}\"].value".format(expr.value)
-
-        elif issubclass(expr.__class__, Expr):
-            expr: Expr = expr
-            parse_expr(expr.right, driver, shape_key_block)
-            parse_expr(expr.left, driver, shape_key_block)
-        elif issubclass(expr.__class__, Function):
-            expr: Function = expr
-            for var in expr.values:
-                parse_expr(var, driver, shape_key_block)
-
-    for target, expr in all_exprs.items():
-        shape_key_block = obj.data.shape_keys
-        shape_key = shape_key_block.key_blocks.get(target, obj.shape_key_add(name=target))
-
-        shape_key.driver_remove("value")
-        fcurve = shape_key.driver_add("value")
-        fcurve.modifiers.remove(fcurve.modifiers[0])
-
-        driver = fcurve.driver
-        driver.type = 'SCRIPTED'
-        parse_expr(expr, driver, shape_key_block)
-        driver.expression = str(expr)
-        logger.debug(f'{target} {expr}')
-
-
-def create_attachments(mdl: MdlV36, armature: bpy.types.Object, scale):
+def create_attachments(mdl: MdlV2531, armature: bpy.types.Object, scale):
     attachments = []
     for attachment in mdl.attachments:
         empty = bpy.data.objects.new(attachment.name, None)
@@ -283,5 +243,5 @@ def __swap_components(vec, mp):
     return [vec[__pat.index(k)] for k in mp]
 
 
-def import_animations(mdl: MdlV36, armature, scale):
+def import_animations(mdl: MdlV2531, armature, scale):
     return

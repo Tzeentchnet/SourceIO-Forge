@@ -5,7 +5,6 @@ from .source1 import Source1Detector
 from ..provider import ContentProvider
 from ..providers.gma_provider import GMAContentProvider
 from ..providers.loose_files import LooseFilesContentProvider
-from ..providers.source1_gameinfo_provider import Source1GameInfoProvider
 from ....utils import backwalk_file_resolver, TinyPath
 
 
@@ -45,12 +44,12 @@ class GModDetector(Source1Detector):
         providers = set()
         initial_mod_gi_path = backwalk_file_resolver(path, "gameinfo.txt")
         if initial_mod_gi_path is not None:
-            cls.add_provider(Source1GameInfoProvider(initial_mod_gi_path), providers)
+            cls.add_gameinfo(initial_mod_gi_path, providers)
 
         # gameinfo.txt lives in the mod directory, not the game root.
         garrysmod_mod_gi_path = gmod_dir / "gameinfo.txt"
         if initial_mod_gi_path != garrysmod_mod_gi_path and garrysmod_mod_gi_path.exists():
-            cls.add_provider(Source1GameInfoProvider(garrysmod_mod_gi_path), providers)
+            cls.add_gameinfo(garrysmod_mod_gi_path, providers)
 
         cls.register_common(gmod_root, providers)
         addons_dir = gmod_dir / "addons"

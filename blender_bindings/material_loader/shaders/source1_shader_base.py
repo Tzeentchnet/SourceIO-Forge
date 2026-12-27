@@ -99,6 +99,29 @@ class Source1ShaderBase(ShaderBase):
                     component / peak for component in shader_tint[:3]
                 ] + [1.0]
 
+    def additive_blend(self, shader_socket, alpha=None):
+        """Add a surface to what is behind it, as the SDK does for ``$additive``; returns the new surface.
+
+        The blend is ``ONE, ONE``, or ``SRC_ALPHA, ONE`` when the material also has an ``alpha`` (a socket or a
+        number). That alpha must not reach the surface's own Alpha input, or the background is counted twice.
+        """
+        self.set_blend_mode('BLEND')
+        background = self.create_node(Nodes.ShaderNodeBsdfTransparent, '$additive background')
+        add = self.create_node(Nodes.ShaderNodeAddShader, 'additive')
+        self.connect_nodes(background.outputs[0], add.inputs[0])
+        self.connect_nodes(shader_socket, add.inputs[1])
+        if alpha is None:
+            return add.outputs[0]
+        # mix(background, background + surface, alpha) == background + alpha * surface
+        mix = self.create_node(Nodes.ShaderNodeMixShader, '$additive alpha')
+        if isinstance(alpha, bpy.types.NodeSocket):
+            self.connect_nodes(alpha, mix.inputs[0])
+        else:
+            mix.inputs[0].default_value = alpha
+        self.connect_nodes(background.outputs[0], mix.inputs[1])
+        self.connect_nodes(add.outputs[0], mix.inputs[2])
+        return mix.outputs[0]
+
     def _bool_property(self, name: str, default: int = 0) -> bool:
         return self._vmt.get_int(name, default) == 1
 

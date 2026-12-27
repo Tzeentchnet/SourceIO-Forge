@@ -1,114 +1,166 @@
-# SourceIO 5.14.0 audit: import speed and material accuracy
+# SourceIO Forge audit, December 2026
 
-Scope: the Blender add-on at `21bf348` (5.14.0), focused on import speed and on how closely materials match the game. Source 1 got the deepest review, because it's the default path for most users. Source 2 materials are built from node groups in bundled `.blend` assets and already have extensive tests, so this review only touches them briefly.
+An audit of the add-on at version 5.16.2 (`4f3a1355`) and a review of upstream
+[REDxEYE/SourceIO](https://github.com/REDxEYE/SourceIO) up to `3dad0b1e`
+(2026-12-27, tag 6.1.0). It replaces the 5.14.0 audit, which stays in Git
+history (`git show 4f3a1355:AUDIT.md`).
 
-**Status (2026-10-24):** implemented and merged. The initial changes landed as
-`f63bd403`, the review corrections as `b18ddcd8`, and the Linux/material
-correctness follow-ups in subsequent `master` commits. The historical
-`sourceio-audit.patch` review artifact is not distributed and must not be
-applied to current `master`. The measurement, PNG-compression, and direct-DDS
-items under **Recommended next** are now implemented, followed by measured
-Source 2 aggregate-model reuse; the other five remain proposals rather than
-completed work. Their current priority is tracked in [TODO.md](TODO.md); this
-document retains the audit rationale and measurements.
+- **Result:** 26 defects fixed. All but three small ones (M7, G5 and P1) have new
+  tests. Most of them gave no error: faces, animations, lights or materials
+  looked plausible but did not match the game.
+- **Upstream:** six import fixes ported. Upstream's large new feature, node-graph
+  Source 1 model export, is not ported; [section 4](#4-upstream-review) explains
+  why.
+- **Open work** is in [TODO.md](TODO.md). The IDs in this document (`M1`, `O3`
+  and so on) are the ones used there.
 
-## How this was checked
+## 1. How it was checked
 
-This container can't run the full add-on. The bundled Linux `pylib.abi3.so` needs glibc 2.43 and the container has 2.39 (finding 1 below). So the patch was checked against the official `bpy` 5.2.3 wheel (Blender 5.2.3 LTS as a Python module), with the native library replaced by stubs. A small Python PNG encoder and fake VTF decoders stood in for the real ones.
+The importers, game detection, logging and packaging were read against the file
+formats, then each suspected defect was reproduced, or checked against the reference
+below, before it was changed. The reference was Valve's published source code
+(`studio.h`, `bone_setup.cpp`, `qrad.c`, `lightmap.c`, `common_ps_fxc.h` and the
+VertexLitGeneric and LightmappedGeneric helpers) or, for *Vampire: The
+Masquerade – Bloodlines* models, Crowbar's source.
 
-| Check | Original | Patched |
+| Gate | Before | After |
 |---|---|---|
-| Unit tests (`tests/`, no Blender) | 476 pass / 17 fail* | identical set |
-| Blender tests (`tests/blender_tests`, under bpy 5.2.3) | 198 pass / 29 fail or error* | identical set + 15 new pass |
-| New `test_source1_material_followups.py` | 7 of the original 11 fail | 15 pass |
-| Material graphs: 8 VMTs × (Principled, BVLG) built through `ShaderRegistry` | — | only the intended differences (below); BVLG graphs unchanged except sampler flags |
-| Decoded pixels (normal map, ssbump), old in-Blender conversion vs new decode-time conversion | — | bit-identical |
+| Non-Blender tests | 685 passed, 7 skipped | 731 passed, 7 skipped |
+| Blender tests, 5.2.2 and 5.3.0 | 313 passed, 2 skipped, 82 subtests | 348 passed, 2 skipped, 184 subtests |
+| Skin tests, 5.2.2 and 5.3.0 | 8 passed | 8 passed |
+| Renamed-module smoke, 5.2.2 and 5.3.0 | passed | passed |
+| Public sample imports, 5.2.2 and 5.3.0 | 87 pass, 6 known, 0 fail | 87 pass, 6 known, 0 fail |
+| Three HL2 beta models, default options, 5.2.2 and 5.3.0 | the v35 model failed, see M3 | all import |
 
-\* The baseline failures are the same on both trees. They come from the stubbed native decoder and compressor, and from suites [the development guide](docs/development.md) runs separately (`test_skins`, flex controllers).
+The green "before" column is the main lesson: the existing tests did not cover
+any of the defects below. The new test files were also run against the original
+code: each one fails there, or cannot load because it uses a new helper.
 
-**Not checked here:** real VTF/VPK decoding, the e2e runners (`tests/e2e/*`) and real game imports. Run the applicable commands from [the development guide](docs/development.md) and compare their results with the [validation baseline](plan.md) before merging.
+**Not checked:** no Source or Source 2 game and no SDK is installed on the audit
+machine, so the installed-game gates in [plan.md](plan.md) and the official
+compiler round trips were not repeated. No available model contains flex rules,
+so M1 and M2 rest on Valve's evaluator and on synthetic models. macOS was only
+inspected statically.
 
-### Review follow-ups
+## 2. Fixed
 
-The review-fix branch also applies `$alpha` before `$alphatest` while preserving the full-resolution alpha
-sampling workaround, restores VTF metadata when an image is loaded from the on-disk texture cache, avoids
-double-flipping float normal maps, and recognizes a material whose name and `full_path` were retargeted in
-place. Blender 5.2.2 validation passes all 15 focused follow-up tests and the full headless Blender suite:
-237 passed, 1 skipped, 11 warnings, and 28 subtests passed.
+### Models
 
----
-
-## 1. Resolved blocker: Linux native-library compatibility
-
-`library/utils/pylib/linux/pylib.abi3.so` links `sqrtf@GLIBC_2.43` and `__isoc23_*@GLIBC_2.38`. Ubuntu 24.04 LTS (2.39), Debian 13 (2.41) and RHEL/Rocky 9 (2.34) can't load it, so `import SourceIO` fails with `GLIBC_2.43 not found`. `blender_manifest.toml` still lists `linux-x64` as supported.
-
-**Resolved:** the replacement is built from pinned native and transitive source revisions in a `manylinux_2_28` container. It requires at most `GLIBC_2.27` and links libstdc++ and libgcc statically, so it has no `GLIBCXX` or `CXXABI` runtime requirement. CI imports it with both Python 3.11 and 3.13, and `tools/build_extension.py` rejects Linux binaries above the compatibility policy before packaging.
-
----
-
-## 2. Import speed
-
-### Fixed in the patch
-
-| # | Problem | Fix | Measured |
-|---|---|---|---|
-| S1 | `get_or_create_material` scanned every material and built two `TinyPath`s for each one, on every call. Map imports call it per face group, displacement, overlay and prop material, so the cost grows quadratically. | Path → material index (`bpy_utils.py`). Hits are checked against the material. The index rebuilds when materials are renamed, deleted or added elsewhere, which it detects with a `session_uid` fingerprint (`utils/id_index.py`, one C-level `foreach_get`). | 3.6 s create + 3.4 s repeat hits → **0.65 s + 0.11 s** |
-| S2 | `check_texture_cache` scanned every image on every lookup, and `_add_texture` copied the scene's whole `texture_name_to_texture` group on every texture. | Same index scheme for images (`texture_utils.py`); the scene group is written in place. | 2.4 s + 0.9 s → **0.55 s + 0.09 s** |
-| S3 | 8-bit VTFs went uint8 → float32 (`/255`) → float32 (`*255`) → uint8 before PNG encoding. That's two full-size passes and about 4× the memory per texture. | `load_texture(..., normalized=False)` keeps the decoder's uint8; `create_and_cache_texture` accepts uint8. | ~65 ms and 64 MB of temporaries saved per 2048² texture |
-| S4 | Every normal map (and ssbump) was decoded, packed, then read back with `image.pixels.foreach_get`, flipped in numpy, written back, and **re-packed**, which Blender re-encodes as PNG. | Green flip and ssbump → normal now happen on the decoded array before the single encode. Converted variants are cached under their own identity (`invert_y`, `ssbump+invert_y`) and keep the texture's plain name. If only the plain image is already loaded, the old in-place conversion still runs. | Removes a full decode + float round trip + PNG re-encode per normal map (typically about a third of a map's textures) |
-| S5 | Source 2 model draw calls reopened and reparsed the same compiled material resource, then repeated an idempotent `load_material` call after the Blender material already existed. | Fixed phase timings identified material resolution as dominant. A validated cache keyed by material path, texture settings, and import scale now reuses the loaded Blender material plus its overlay and morph flags. Deleted, replaced, or identity-changed materials miss the cache. | Controlled Blender 5.2.2 `de_dust2 --load-placeholders`: 3,768 lookups/loads → **295**; material resolution 185.77 s → **100.59 s**; wall time 228.69 s → **144.10 s** (37.0%), with identical output counts and diagnostics |
-
-### Recommended next (not in the patch)
-
-1. **Implemented 2026-10-25 — direct DDS staging.** Single-frame 2D DXT1/DXT5 VTFs, including DXT1 one-bit alpha, now retain and reorder their complete compressed mip chain under a 128-byte DDS header. A default-enabled add-on preference can force newly loaded textures back through decoded PNG. Transformed normal maps, SSBump, animation, cubemaps, volume textures, ATI2N/BC5, and other formats always retain that path. Public and synthetic Blender tests verify orientation, alpha, packing, disk-cache reuse, preference behavior, and fallback behavior. A three-run warm-cache `ctf_2fort` A/B reduced median wall time from 14.17 s to 10.04 s (29.1%); 191 of 212 images used DDS, all scene counts and diagnostics matched, and the retained reports record every timing region.
-2. **Implemented 2026-10-24 — PNG encode level.** Blender 5.2's bundled Pillow now writes temporary import PNGs at compression level 2, selected because a synthetic speed/size sweep retained native-encoder-sized output while avoiding its expensive default compression. Pixel-exact tests cover L, LA, RGB and RGBA data plus both in-memory and file-backed output. On the same warm-cache installed maps, encoding fell from 13.36 s to 3.46 s for TF2 `ctf_2fort` (3.9×; total import 21.72 s to 11.02 s) and from 97.84 s to 34.08 s for CS2 `de_dust2` (2.9×; total import 289.57 s to 268.02 s).
-3. **Source 2 unused textures.** `ShaderRegistry.source2_create_nodes` decodes every texture a `.vmat` lists but the shader didn't use (`handler.unused_textures`). That's useful for authoring, but costly on CS2/Dota maps. An import option ("Load unreferenced textures", off by default for maps) would skip that work.
-4. **Displacements** (`import_bsp.import_disp`): one object per displacement face, each with up to 6 colour layers written through the legacy `mesh.vertex_colors` API. Merging displacements per material into one mesh, and writing `mesh.color_attributes.new(..., 'FLOAT_COLOR', 'CORNER')` in one `foreach_set` per layer, would cut object count and depsgraph cost on displacement-heavy maps (CS:GO, L4D2).
-5. **Repeated property evaluation in shaders.** VMT properties such as `self.bumpmap` and `self.basetexture` reload (now cheaply) on every access, and `create_nodes` reads them several times. Caching per handler instance (`functools.cached_property`, set up after proxies run) would remove the rest of that work.
-6. **MDL import loops** (`models/mdl49/import_mdl.py` and siblings): the flex loop recomputes `model_vertices = get_slice(...)[vtx_vertices] * scale` for every flex; it can be hoisted out. `mesh_data.update()` right after `from_pydata` repeats work `from_pydata` already did. `mesh.validate()` runs on every mesh even when the source data is well-formed.
-7. **Implemented 2026-10-24 — measure before going further.** `SOURCEIO_PERF_TRACE=1` now enables fixed-size aggregate timings for material creation, texture decode/encode, node arrangement, map phases and model mesh construction. The installed-game runner prints at most 100 rows and includes the same bounded data in its JSON report. Warm-cache baselines found PNG encoding, not unused Source 2 textures or Source 1 flex processing, to be the first actionable bottleneck: 13.36 s of 21.72 s for TF2 `ctf_2fort` (212 images), and 97.84 s of 289.57 s for CS2 `de_dust2` with all placeholders loaded (745 images). The unused-texture pass took 0.001 s on `de_dust2`.
-8. **Implemented 2026-10-24 — Source 2 aggregate model reuse.** Aggregate placeholders now load their selected draw calls together and reuse decoded vertex/index buffers for that import. Rigged aggregates and physics imports retain individual loads. On the repeated CS2 `de_dust2 --load-placeholders` gate, model-load calls fell from 3,803 to 672 and total time fell from the fast-PNG baseline of 268.02 s to 219.68 s (18.0%) with identical output counts and all 698 placeholders loaded.
-
----
-
-## 3. Material accuracy
-
-`use_bvlg` is **off** by default (`import_settings_base.py`), so most users get the Principled VertexLitGeneric path. That path had the most gaps compared with the SDK shader (`vertexlit_and_unlit_generic_ps2x.fxc`).
-
-### Fixed in the patch
-
-| # | Before | After (SDK behaviour) |
+| ID | Problem | Fix and evidence |
 |---|---|---|
-| A1 | Phong mask (normal or base alpha) drove masked areas to **roughness 1**, which left a broad, dull highlight where the game has none. | The mask scales **Specular IOR Level**, as the SDK scales specular intensity. Roughness stays at the value from the exponent. |
-| A2 | `$color2` multiplied the whole texture even with `$blendtintbybasealpha` (TF2 paintable items, team colours); `$blendtintcoloroverbase` was ignored; `$color` and `$color2` didn't combine. | `tinted = base × color×color2`, then `lerp(tinted, tint, $blendtintcoloroverbase)`, then `lerp(base, tinted, base.a)` when `$blendtintbybasealpha` is set. With no base texture, the tint becomes the constant base colour. |
-| A3 | `$additive` faked additive blending through inverted colour into Transmission Weight. | Add Shader (Transparent + Principled): the lit colour is added onto what's behind it (`SRC_ONE, DST_ONE`). |
-| A4 | `$alpha` was ignored on models. | Scales alpha; below 1 the material renders blended, as in the SDK. |
-| A5 | `$selfillumtint` was ignored; emission used the untinted base texture. | Emission colour = tinted albedo × `$selfillumtint`. |
-| A6 | VTF sampler flags were stored on the image but never used. | `POINTSAMPLE` → Closest; `CLAMPS` + `CLAMPT` → Extend (sprites, decals, warp ramps no longer bleed at the edges). Applies to every Source 1 shader, including BVLG; interpolation or extension a shader set on purpose is left alone. |
-| A7 | BVLG: `$bumpcompress`/`$bumpstretch` without `$compress`/`$stretch` created an Attribute node with no name, so wrinkle normals never blended. | The attribute is named `tension`. |
-| A8 | `vertexlit_generic.py` defined `compress` and `lightwarptexture` twice; the first, shadowed versions would have flipped a lightwarp's green channel. | Duplicates removed. Normal-map properties share one helper. |
+| M1 | **Facial flex drivers computed wrong values.** Rules lost their parentheses (`10-(1+2)` became `10-1+2`), dominators and n-way ramps used the wrong formula, and eyelids assumed fixed controller ranges. MDL v32–v39 and v2531 also swapped the operands of subtraction and division. | One shared rule builder for every MDL version. On 3,000 random rules, compared with a port of Valve's `RunFlexRules`, the original was wrong for 1,216 (v44 and later) and 2,053 (v32–v39); now none are. Random rules are more complex than real ones, so the share of affected real faces is lower. |
+| M2 | Models without flex UI data (v32–v39, v2531, early v44) got no working sliders. Controllers whose names contain one another corrupted each other's expressions. | Every controller gets a slider, and variables are mapped by name instead of by text replacement. Drivers over Blender's 255-character limit are skipped with a warning instead of failing silently. |
+| M3 | MDL v32–v39 import could fail with default options, because it read flex fields that those versions do not have. | `Helperbones.mdl` (v35), which failed with an `AttributeError`, now imports. |
+| M4 | MDL v2531 import failed while building flex drivers and on the two compact vertex types. It also scaled shape keys twice and did not normalise bone weights. | Positions are decoded once, weights are divided by 255, and compact vertices follow bone 0, as in Crowbar. |
+| M5 | **GoldSrc v4 and v6 animations bent the skeleton wrongly**, because poses were not converted to be relative to the rest pose. They were also imported when "Load animations" was off. | v4 and v6 now share the conversion that v10 already had, and load animations only when asked. This settles the old backlog question. |
+| M6 | Procedural bone records were misread: axis rules were off by four bytes, quaternion triggers ignored their offset, and aim-at rules were skipped. | All three layouts now follow `studio.h`. Nothing in Blender uses these rules yet, so imports look the same. |
+| M7 | Flex shape keys on v49 models had a −10 to 10 range even without drivers, which made manual posing awkward. | The wide range is only set when drivers are created. |
 
-### Implemented in the correctness follow-up
+### Maps and lights
 
-- **Deterministic shader mode.** BVLG selection is now an explicit material-build parameter instead of global class state. Principled and BVLG variants use distinct, stable material identities, and BSP, entity, VMT and model paths consistently resolve the selected variant.
-- **Opt-in Principled culling.** Principled VertexLitGeneric materials remain two-sided by default. An add-on preference enables Source-style culling for newly imported materials while preserving `$nocull 1`; BVLG behavior is unchanged.
-- **`$basealphaenvmapmask`.** The default is now 0, matching the SDK. Explicit 0 and 1 continue to override it.
-- **Model envmaps.** Principled VertexLitGeneric now maps `$envmap`, `$envmaptint`, `$envmapcontrast`, `$envmapsaturation` and all three mask sources to the Principled specular lobe. Base alpha is inverted, normal-map alpha overrides the other masks, and unsupported bump-map/mask combinations disable the reflection as the SDK does. `$phong` keeps its separate skin-shader behavior.
-- **Exact phong exponent textures.** The red channel now follows `sqrt(2 / (3 + factor·r))` at every value, including custom and zero `$phongexponentfactor` values, instead of linearly interpolating roughness between the two endpoints.
-- **Per-pixel phong Fresnel.** `$phongfresnelranges` now follows the SDK's view-dependent piecewise curve from low through mid to high, uses the SDK default `[0 0.5 1]`, and composes with `$phongboost` and the phong alpha mask instead of collapsing to a constant.
-- **Detail-texture colorspaces.** VertexLitGeneric-family modes other than mod2x now use sRGB, while LightmappedGeneric uses sRGB only for mode 1, matching each SDK sampler state. Cached sRGB and data variants are separate image datablocks, so a VTF reused by different materials no longer changes colorspace underneath an existing graph.
-- **Independent VTF clamps.** `CLAMPS` and `CLAMPT` now clamp only the flagged UV axis to the first/last texel centre while the other axis keeps repeating. The full-resolution alpha-test taps inherit the same sampler behavior; textures clamped on both axes continue to use Blender's native Extend mode.
+| ID | Problem | Fix and evidence |
+|---|---|---|
+| L1 | GoldSrc lights and `.rad` texture lights swapped green and blue. | Correct channel order. |
+| L2 | GoldSrc spot and sun lights pointed the wrong way, and ignored `target`. | Directions follow `qrad`, including `pitch`, `angle`, the up/down values and targets. |
+| L3 | GoldSrc spots ended at the inner cone, where the soft edge should begin, and fell back to 60° instead of 10°. | The size is the outer cone and the soft edge starts at the inner one. |
+| L4 | **GoldSrc lights without a brightness value were about 65,000 times too dim.** Upstream still has this bug. | A missing brightness now means 255, as in `qrad`. |
+| L5 | A spot without `_light`, any light with a malformed one, or one bad line in a `.rad` file stopped the map import. | They are skipped with a warning. |
+| L6 | Quake 3 maps with coloured lights failed with a `NameError`. | The missing helper is in place. |
 
-### Confirmed non-goal
+### Materials and textures
 
-- **`$vertexcolor` / `$vertexalpha`** aren't supported by Valve's VertexLitGeneric path (UnlitGeneric and DecalModulate support them), so they should not be added without branch-specific shader evidence.
+| ID | Problem | Fix and evidence |
+|---|---|---|
+| T1 | Seven of Source 1's twelve `$detailblendmode` values were ignored, and `$detailtint` was never applied. | All twelve modes are built from standard nodes. The baked colour, alpha and glow match Valve's formulas to within 0.002 in VertexLitGeneric (both material styles), LightmappedGeneric, WorldVertexTransition and UnlitGeneric. Mode 10 is approximated, see O7. |
+| T2 | The default Principled VertexLitGeneric material ignored `$detail` completely. | It is applied, including its transform. Details with a blend factor of 0, common on TF2 items, are not loaded. **Assets with a detail texture will look different when re-imported.** |
+| T3 | A missing detail texture was replaced by white, which doubles the base colour in the default mode. | The detail is left out and a warning names the file. |
+| T4 | `$additive` was ignored on LightmappedGeneric. On translucent VertexLitGeneric materials it brightened the background. | Both use one helper, and alpha scales only the added light. |
+| T5 | Source 2 meshes with normals in the `R10G10B10A2` format could not be imported or exported. | The format is read and unpacked. Random directions match within 0.005. |
+| T6 | Source 2 mesh export decoded the whole vertex buffer again for every vertex. | Each buffer is decoded once per draw call. |
+| T7 | `srgb_to_linear` changed the array passed to it, and signed vertex data was slightly off at zero. | Neither happens now. |
 
----
+### Game detection, logging and packaging
 
-## 4. Other code-quality findings
+| ID | Problem | Fix and evidence |
+|---|---|---|
+| G1 | One broken `gameinfo.txt`, or one failing game detector, aborted the import of any asset near it (upstream [#487](https://github.com/REDxEYE/SourceIO/issues/487) reports this for GoldSrc). | Each detector is isolated, and broken files are skipped and logged. |
+| G2 | `gameinfo.txt` paths that combine a token and a wildcard were not expanded, paths were lower-cased (which breaks on Linux), and folders with a dot in their name were cut short. | Tokens are expanded first, regardless of case, and the rest of the path is left as written. |
+| G3 | After opening another `.blend`, log messages could be lost, and errors named the wrong function. | The console always receives messages, the log text follows the open file, and errors name their caller. |
+| G4 | Exceptions were logged without the active error. | The traceback is included. |
+| G5 | `handle_trigger_catapult` was defined twice for Deadlock. | The identical copy is gone. |
+| P1 | Packages contained `AUDIT.md` and `.gitignore`. | Excluded in `blender_manifest.toml`. |
 
-- **Resolved:** the process-wide `DeprecationWarning` filter was removed.
-- **Resolved:** `pause_view_layer_update` now treats the missing private Blender hook as a no-op and restores the hook after normal and exceptional exits when it exists. Focused tests cover all three cases.
-- **Resolved:** the model skin-group fallbacks now catch only `TypeError` and `ValueError`.
-- Errors in decoders return sentinels inconsistently. `load_texture` returned `(None, 0, 0)` and `load_texture_tth` returned bare `None`, and callers reshaped without checking. The patch makes TTH return `(None, 0, 0)` and makes the VTF importers return `None`, which callers already handle.
-- **Resolved:** Source 2 material authoring checks `material.node_tree is None` without reading deprecated `Material.use_nodes`.
+## 3. Open
+
+Ordered by expected effect on users. Each one has a task in [TODO.md](TODO.md).
+
+| ID | Finding | Certainty |
+|---|---|---|
+| O1 | **The macOS native library requires macOS 26.** Both architectures declare 26.0 as their minimum version, so older systems will most likely refuse to load it. Upstream's current build targets 14.0. | Read from the binary; not run on a Mac |
+| O2 | No tests run automatically. The only workflow builds the Linux library, so every gate depends on someone running it by hand. | Confirmed |
+| O3 | GoldSrc v10 animations stored in separate `*01.mdl` files are skipped, and v9 models import no animation at all. | Confirmed in code |
+| O4 | Merging Source 2 vertex buffers that share an attribute name should raise: a unique name is computed and then not used. Upstream has the same code. | By reading; no sample triggers it |
+| O5 | The scale of v2531 flex shapes is uncertain. SourceIO divides by 32,767, Crowbar by 327,670 and with the opposite sign. | Needs a real model |
+| O6 | Procedural bone rules are now read correctly but not turned into constraints or drivers. | Confirmed |
+| O7 | Detail mode 10 (self-shadowed bump) uses average brightness, because Blender has no directional lightmaps. | Known limitation |
+| O8 | Detail textures flagged as SSBump should switch LightmappedGeneric to mode 10 or 11 by themselves. | Confirmed in Valve's source |
+| O9 | GoldSrc v10 import leaves an empty mesh object behind for blank body parts. | Confirmed |
+| O10 | Log text blocks are saved into the user's `.blend` files. | Confirmed; needs a decision |
+| O11 | Housekeeping: `library/utils/datamodel_.py` (45 KB) is unused, a few debug prints remain, some entity tables repeat keys, there are 43 `TODO`/`FIXME` comments, and several importers have unused imports. | Confirmed |
+
+Two things that looked like defects are not:
+
+- `$bumpcompress` without `$compress` works; the wrinkle attribute is created when
+  needed.
+- Test runs on Windows print "access violation" messages from inside Blender and
+  Python. They also appeared before any change (115 in one 5.3.0 run), and the
+  tests pass.
+
+## 4. Upstream review
+
+The fork split off at `472e8154` (2026-10-07) and is 176 commits ahead and 89
+behind. Upstream's new work is about 40,000 lines, nearly all of it Source 1
+model *export*.
+
+### Taken into the fork
+
+| Upstream | What | Notes |
+|---|---|---|
+| `4d1854e6` | GoldSrc v4/v6/v10 poses | M5 |
+| `fff52ebd` | Detail blend modes and additive materials | T1, T4. The fork keeps its own colour-space rule and gamma handling of `$detailtint`, which follow Valve's shaders more closely, and does not let detail change the opacity of LightmappedGeneric. |
+| `5ef14246` | Packed Source 2 normals | T5 |
+| `3fcc2212` (part) | Aim-at bone records and the axis field | M6 |
+| `cbdc99e1` (part) | Slider range only with drivers | M7 |
+| `f301886f` | Single-value GoldSrc lights | L4 goes further and corrects the brightness |
+
+### Already in the fork
+
+KV3 `UINT32_ZERO` and `UINT32_ONE`, 16-bit blend indices, `game_write` mounts,
+phong warp on Blender 5.3, the flex controller panel, animations grouped by
+included model, and case-insensitive material lookup.
+
+### Useful, not taken
+
+| Upstream | Value here | Decision |
+|---|---|---|
+| "Package" action, `library/source1/model_package.py` (`8f1243a3`) | Collects a compiled model with its materials and textures into one folder. 118 lines, no Blender code. | **Best candidate.** Task for the existing CLI |
+| macOS library built for 14.0 (`1923334f` and later) | Settles O1 | Rebuild from the fork's pinned sources rather than copying the binary |
+| Priority for VPK archives beside the imported file (`9842e950`, [#488](https://github.com/REDxEYE/SourceIO/pull/488)) | The fork gives this priority to loose folders and games only | Small task, needs a real case to test |
+| Flex rule, eye and stereo flex export (`99127385`, `9b9a0acf`) | Matches the parked "flex and morph authoring" item, and M1 already gives a tested rule model | Unpark if flex authoring is wanted |
+| Jiggle, aim-at and helper bones, VRD import (`3fcc2212`, `d200f769`, `54ed1bca`) | O6 would benefit from the same bone math | Reference when O6 is done |
+| Node-graph export of whole models (`ecc1d916` onwards) | A visual alternative to the fork's compiler-based authoring | **Not recommended.** It would be a second authoring system beside the existing one, with a large interface to maintain |
+| Built-in StudioMDL and HLMV preview (`3fcc2212`, `007e73ec`) | Export without an installed SDK | **Blocked.** The source, `REDxEYE/studiomdl_v2`, declares no license, and this extension ships as MIT |
+| Texture nodes, PBR-to-phong, ambient occlusion on VertexLitGeneric (`ad9c3112`, `c920ab91`, `57b54b59`) | Overlaps the wanted Source 1 baking presets | Reference for that task |
+| Android builds (`7a8297c4`) | Blender does not run there | Not relevant |
+
+Upstream reports that Blender crashes when custom normals are set on triangles
+that repeat a vertex. A small test on 5.2.2 did not crash, but the importers now
+skip such triangles in GoldSrc models anyway.
+
+## 5. What to know before merging
+
+- Re-importing Source 1 assets can change how they look: detail textures (T1, T2),
+  additive materials (T4), GoldSrc lights (L1–L4) and flex drivers (M1).
+- Scripts that relied on GoldSrc v4 and v6 always importing animations now need
+  "Load animations" (`import_animations`).
+- The version number has not been changed.

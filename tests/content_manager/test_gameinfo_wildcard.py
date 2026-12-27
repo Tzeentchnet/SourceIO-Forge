@@ -65,6 +65,19 @@ def make_game(tmp_path):
     return Source1GameInfoProvider(TinyPath(tf / 'gameinfo.txt'))
 
 
+def test_path_tokens_are_expanded_before_the_wildcard(tmp_path):
+    # Folder names keep their case and dots; |gameinfo_path| is the folder that holds gameinfo.txt.
+    mod = tmp_path / 'My.Mod'
+    for folder in (mod / 'custom' / 'hud', tmp_path / 'Shared' / 'Custom' / 'maps', mod / 'extra'):
+        folder.mkdir(parents=True)
+    paths = '|gameinfo_path|custom/*', '|All_Source_Engine_Paths|Shared/Custom/*', '|GameInfo_Path|extra', '|gameinfo_path|.'
+    (mod / 'gameinfo.txt').write_text('"GameInfo" { FileSystem { SearchPaths { %s } } }' % '\n'.join(
+        f'game "{path}"' for path in paths))
+    provider = Source1GameInfoProvider(TinyPath(mod / 'gameinfo.txt'))
+    assert [mount.filepath for mount in provider.mount] == [
+        TinyPath(path) for path in (mod / 'custom' / 'hud', tmp_path / 'Shared' / 'Custom' / 'maps', mod / 'extra', mod)]
+
+
 def test_custom_entries_mount_first_in_alphabetical_order(tmp_path):
     provider = make_game(tmp_path)
     custom = TinyPath(tmp_path / 'tf' / 'custom')

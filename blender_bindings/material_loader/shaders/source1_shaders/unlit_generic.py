@@ -135,12 +135,15 @@ class UnlitGeneric(DetailSupportMixin, Source1ShaderBase):
             self.connect_nodes(vertex_color.outputs['Color'], vc_mix.inputs[MIX_B])
             color_output = vc_mix.outputs[MIX_RESULT]
 
+        if self.post_lighting:
+            color_output = self._vector_op('ADD', color_output, self._post_lighting_color(), name='detail post lighting')
+
         self.connect_nodes(color_output, shader.inputs['Color'])
 
         # Alpha drives the transparent mix (additive uses the texture's own
         # brightness instead, so no factor is needed there).
         if mix_node is not None and not self.additive:
-            alpha_output = basetexture_node.outputs['Alpha']
+            alpha_output = self.detail_alpha or basetexture_node.outputs['Alpha']
             if self.vertexalpha:
                 vertex_color = self.get_node('vertexcolor') or self.create_node(
                     Nodes.ShaderNodeVertexColor, 'vertexcolor')

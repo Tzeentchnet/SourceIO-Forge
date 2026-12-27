@@ -2,7 +2,6 @@ from typing import Collection
 
 from .source1 import Source1Detector
 from ..provider import ContentProvider
-from ..providers.source1_gameinfo_provider import Source1GameInfoProvider
 from ....utils import backwalk_file_resolver, TinyPath
 
 
@@ -30,9 +29,9 @@ class SourceMod(Source1Detector):
         content_providers = set()
         initial_mod_gi_path = backwalk_file_resolver(smods_dir, "gameinfo.txt")
         if initial_mod_gi_path is not None:
-            cls.add_provider(Source1GameInfoProvider(initial_mod_gi_path), content_providers)
+            cls.add_gameinfo(initial_mod_gi_path, content_providers)
 
         other_mods_gi_path = backwalk_file_resolver(path, "gameinfo.txt")
         if initial_mod_gi_path is not None and other_mods_gi_path != initial_mod_gi_path:
-            cls.add_provider(Source1GameInfoProvider(other_mods_gi_path), content_providers)
+            cls.add_gameinfo(other_mods_gi_path, content_providers)
         return content_providers, mod_root

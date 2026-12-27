@@ -9,16 +9,19 @@ Targets: **Blender 5.2.2 LTS** as the minimum/baseline and **Blender 5.3.0**
 as an additional compatibility gate. Blender 4.x compatibility is
 intentionally not maintained.
 
-Last reconciled: **2026-11-15**.
+Last reconciled: **2026-12-26**, for the automated baseline only. No games or
+SDKs were installed for that run, so the installed-game and official-tool
+evidence below dates from 2026-11-15 and earlier, before the fixes in the
+[December 2026 audit](AUDIT.md).
 
 ## Automated baseline
 
 | Gate | Current result |
 |---|---|
-| Renamed-module smoke | 640/640 modules; register/unregister/register passed on Blender 5.2.2 and 5.3.0 |
+| Renamed-module smoke | 645/645 modules; register/unregister/register passed on Blender 5.2.2 and 5.3.0 |
 | Public sample imports | 87 pass, 6 known, 0 warn, 0 fail |
-| Non-Blender tests | 678 passed, 7 skipped |
-| Blender tests excluding skins | 310 passed, 2 skipped, 22 warnings, 67 subtests on each of Blender 5.2.2 and 5.3.0 |
+| Non-Blender tests | 731 passed, 7 skipped |
+| Blender tests excluding skins | 348 passed, 2 skipped, 22 warnings, 184 subtests on each of Blender 5.2.2 and 5.3.0 |
 | Blender skin tests | 8 passed on each of Blender 5.2.2 and 5.3.0 |
 | Source 1 authoring focus | 67 parser/backend tests plus 13 Blender adapter tests on each of Blender 5.2.2 and 5.3.0 |
 | Source 1 material/NPR focus | 44 passed, 30 subtests on each of Blender 5.2.2 and 5.3.0 |

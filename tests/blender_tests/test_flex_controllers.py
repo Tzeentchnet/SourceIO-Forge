@@ -7,6 +7,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import bpy
 
@@ -27,6 +28,8 @@ from SourceIO.blender_bindings.operators.flex_resolver import (
 )
 from SourceIO.blender_bindings.operators.shared_operators import SOURCEIO_PT_Utils
 from SourceIO.library.models.mdl.flex_expressions import FetchController, Mul
+from SourceIO.library.models.mdl.flex_rules import rebuild_flex_rules
+from SourceIO.library.models.mdl.structs.flex import FlexOp, FlexOpType, FlexRule
 
 _registered_here = False
 
@@ -114,6 +117,82 @@ class FlexControllerTests(unittest.TestCase):
         self.assertTrue(driver.is_simple_expression)
         self.evaluate()
         self.assertAlmostEqual(self.obj.data.shape_keys.key_blocks['a_b'].value, 0.75, places=5)
+
+    def drive(self, controllers, rules, flexes=()):
+        """Build drivers for a model without controller UI entries; ``rules`` are (flex, ops) pairs."""
+        names = list(dict.fromkeys([name for name, _ in rules] + list(flexes)))
+        flex_rules = [FlexRule(names.index(name), [FlexOp(op, value) for op, value in ops]) for name, ops in rules]
+        for name in names:
+            self.obj.shape_key_add(name=name)
+        create_flex_drivers(self.obj, SimpleNamespace(
+            flex_controllers=controllers,
+            rebuild_flex_rules=lambda: rebuild_flex_rules(flex_rules, controllers, names)))
+        for driver in self.obj.data.shape_keys.animation_data.drivers:
+            self.assertTrue(driver.driver.is_valid, driver.driver.expression)
+            self.assertTrue(driver.driver.is_simple_expression, driver.driver.expression)
+        flexmap = self.obj.data['flexmap'].to_dict()
+
+        def values(**settings):
+            for name, value in settings.items():
+                self.obj.data[flexmap[name]] = value
+            self.obj.data.update_tag()
+            self.evaluate()
+            keys = self.obj.data.shape_keys.key_blocks
+            return [keys[name].value for name in names]
+        return values
+
+    def test_controllers_without_ui_entries(self):
+        # v32-v39, v2531 and early v44 models have no controller UI block.
+        values = self.drive([controller('smile'), controller('frown', -1.0, 1.0)],
+                            [('happy', [(FlexOpType.CONST, 1.0), (FlexOpType.FETCH1, 1), (FlexOpType.SUB, 0),
+                                        (FlexOpType.FETCH1, 0), (FlexOpType.MUL, 0)])])
+        self.assertEqual([(s.display_name, s.minimum) for s in self.obj.flex_controllers],
+                         [('Flex Scale', -10.0), ('smile', 0.0), ('frown', -1.0)])
+        self.assertAlmostEqual(values(smile=0.5, frown=0.25)[0], (1 - 0.25) * 0.5, places=5)
+
+    def test_every_operation_is_a_simple_expression(self):
+        op = FlexOpType
+        ramp = [(op.CONST, value) for value in (0.0, 0.25, 0.5, 1.0, 1.0)]
+        values = self.drive(
+            [controller('amount'), controller('multi'), controller('eyes', -45.0, 45.0)],
+            [('nway', [*ramp, (op.NWAY, 0)]),
+             ('div', [(op.FETCH1, 0), (op.FETCH1, 1), (op.DIV, 0)]),
+             ('lid', [(op.CONST, 2.0), (op.CONST, -1.0), (op.CONST, 0.0), (op.DME_UPPER_EYELID, 1)]),
+             ('dominated', [(op.FETCH1, 0), (op.CONST, 0.5), (op.CONST, 0.5), (op.DOMINATE, 2)]),
+             ('two', [(op.TWO_WAY_1, 0), (op.TWO_WAY_0, 1), (op.MAX, 0), (op.NEG, 0), (op.NEG, 0)])])
+        for actual, expected in zip(values(amount=0.8, multi=0.125, eyes=-22.5),
+                                    (0.4, 1.0, 0.5 * 0.125 * 0.8, 0.8 * 0.75, 0.8)):
+            self.assertAlmostEqual(actual, expected, places=5)
+        self.assertEqual(values(multi=0.0)[1], 0.0)  # division by zero
+
+    def test_flex_and_controller_with_the_same_name(self):
+        op = FlexOpType
+        values = self.drive([controller('jaw'), controller('jaw drop')],
+                            [('jaw', [(op.FETCH1, 0), (op.CONST, 0.5), (op.MUL, 0)]),
+                             ('open', [(op.FETCH2, 0), (op.FETCH1, 0), (op.MUL, 0), (op.FETCH1, 1), (op.ADD, 0)])])
+        jaw, opened = values(**{'jaw': 0.5, 'jaw drop': 0.25})
+        self.assertAlmostEqual(jaw, 0.25, places=5)
+        self.assertAlmostEqual(opened, 0.25 * 0.5 + 0.25, places=5)
+
+    def test_repeated_flex_reads_the_rule_before_it(self):
+        op = FlexOpType
+        halve = [(op.FETCH2, 0), (op.CONST, 0.5), (op.MUL, 0)]
+        values = self.drive([controller('jaw')], [('jaw', [(op.FETCH1, 0)]), ('jaw', halve), ('jaw', halve)])
+        self.assertAlmostEqual(values(jaw=1.0)[0], 0.25, places=5)
+
+    def test_model_without_flex_data(self):
+        other = bpy.data.objects.new('plain', bpy.data.meshes.new('plain'))
+        other.shape_key_add(name='Basis')
+        create_flex_drivers(other, SimpleNamespace(flex_controllers=[], rebuild_flex_rules=list))
+        self.assertEqual(len(other.flex_controllers), 0)
+        self.assertEqual(list(other.data.keys()), [])
+
+    def test_expression_longer_than_blender_stores(self):
+        op = FlexOpType
+        with patch('SourceIO.blender_bindings.models.common.logger') as logger:
+            self.drive([controller('jaw')], [('jaw', [(op.FETCH1, 0)] * 90 + [(op.COMBO, 90)])])
+        logger.warn.assert_called_once()
+        self.assertIsNone(self.obj.data.shape_keys.animation_data.drivers.find('key_blocks["jaw"].value'))
 
     def test_balance_multipliers_match_sfm(self):
         self.assertEqual(balance_multipliers(-1.0), (1.0, 0.0))

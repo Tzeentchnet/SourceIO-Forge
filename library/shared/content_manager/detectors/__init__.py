@@ -55,7 +55,12 @@ GAME_DETECTORS: list[ContentDetector] = [
 def detect_game(path: TinyPath) -> set[ContentProvider]:
     content_providers = set()
     for detector in GAME_DETECTORS:
-        results, root_path = detector.scan(path)
+        try:
+            results, root_path = detector.scan(path)
+        except Exception as ex:
+            # One game's broken files must not stop the others from being detected.
+            logger.exception(f"{detector.game()} detector failed on {path}", ex)
+            continue
         if results:
             logger.info(f"Detected {detector.game()} game: {root_path}")
             content_providers.update(results)

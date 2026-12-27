@@ -9,13 +9,14 @@ from mathutils import Euler, Matrix, Vector
 from ...material_loader.shaders.goldsrc_shaders.goldsrc_shader import GoldSrcShader
 from ...operators.import_settings_base import ModelOptions
 from ...shared.model_container import ModelContainer
-from ...utils.bpy_utils import add_material, edit_armature, get_or_create_material, ActionCurveFactory
+from ...utils.bpy_utils import add_material, edit_armature, get_or_create_material
 from ...utils.fast_mesh import FastMesh
 from ....library.models.mdl.v10.mdl_file import Mdl, Channels
 from ....library.models.mdl.v10.structs.texture import StudioTexture
 from ....library.models.mdl.v10.structs.sequence import StudioSequence
 from ....library.utils import Buffer
 from ....library.utils.path_utilities import path_stem
+from ..goldsrc_animations import import_goldsrc_animations
 
 
 def create_armature(mdl: Mdl, scale):
@@ -245,59 +246,27 @@ def write_smd(mdl: Mdl, sequence: StudioSequence, animation: list[Channels]):
 
 
 def load_animations(mdl: Mdl, armature, model_name, scale):
-    """Import every sequence stored in the model as an action on ``armature``.
-
-    Each frame's bone transform is ``T(pos + delta_pos) @ R(rot + delta_rot)`` in parent space, exactly
-    how ``create_armature`` builds the rest pose from ``pos``/``rot``, so the pose-bone value is the
-    rest-relative ``rest_local^-1 @ frame_local``. Only the first blend of each sequence is used, and
-    sequences stored in external ``*NN.mdl`` sequence-group files are skipped.
-    """
+    """Only the first blend of each sequence is used, and sequences stored in external ``*NN.mdl`` sequence-group
+    files are skipped."""
     bones = mdl.bones
-    rest_inverse = [(Matrix.Translation(Vector(bone.pos) * scale) @ Euler(bone.rot).to_matrix().to_4x4()).inverted()
-                    for bone in bones]
-    for pose_bone in armature.pose.bones:
-        pose_bone.rotation_mode = 'QUATERNION'
 
-    factory = ActionCurveFactory(armature.name, armature, legacy_behavior=True)
-    for sequence_id, sequence in enumerate(mdl.sequences):
-        if sequence.group_index != 0 or sequence_id not in mdl.animations or sequence.frame_count == 0:
-            continue
-        frame_count = sequence.frame_count
-        blend = mdl.animations[sequence_id][0]
-        factory.new_action(f'{model_name}_{sequence.name}')
-        frames = np.arange(frame_count, dtype=np.float32)
+    def sequences():
+        for sequence_id, sequence in enumerate(mdl.sequences):
+            if sequence.group_index != 0 or sequence_id not in mdl.animations:
+                continue
+            frame_count = sequence.frame_count
+            positions = np.empty((len(bones), frame_count, 3), np.float32)
+            rotations = np.empty((len(bones), frame_count, 3), np.float32)
+            for bone_id, (bone, channels) in enumerate(zip(bones, mdl.animations[sequence_id][0], strict=True)):
+                deltas = np.zeros((6, frame_count), np.float32)
+                for axis, values in enumerate((channels.pos_x, channels.pos_y, channels.pos_z,
+                                               channels.rot_x, channels.rot_y, channels.rot_z)):
+                    if values is not None and len(values):
+                        count = min(len(values), frame_count)
+                        deltas[axis, :count] = values[:count]
+                        deltas[axis, count:] = values[count - 1]
+                positions[bone_id] = np.asarray(bone.pos) + deltas[:3].T * np.asarray(bone.pos_scale)
+                rotations[bone_id] = np.asarray(bone.rot) + deltas[3:].T * np.asarray(bone.rot_scale)
+            yield f'{model_name}_{sequence.name}', positions * scale, rotations
 
-        for bone_id, bone in enumerate(bones):
-            channels: Channels = blend[bone_id]
-            deltas = np.zeros((6, frame_count), np.float32)
-            for axis, values in enumerate((channels.pos_x, channels.pos_y, channels.pos_z,
-                                           channels.rot_x, channels.rot_y, channels.rot_z)):
-                if values is not None and len(values):
-                    padded = np.empty(frame_count, np.float32)
-                    count = min(len(values), frame_count)
-                    padded[:count] = values[:count]
-                    padded[count:] = values[count - 1]
-                    deltas[axis] = padded
-            positions = (np.asarray(bone.pos, np.float32)[:, None] + deltas[:3] * np.asarray(bone.pos_scale, np.float32)[:, None]) * scale
-            rotations = np.asarray(bone.rot, np.float32)[:, None] + deltas[3:] * np.asarray(bone.rot_scale, np.float32)[:, None]
-
-            locations = np.empty((frame_count, 3), np.float32)
-            quaternions = np.empty((frame_count, 4), np.float32)
-            previous = None
-            for frame in range(frame_count):
-                frame_local = Matrix.Translation(Vector(positions[:, frame])) @ Euler(rotations[:, frame]).to_matrix().to_4x4()
-                location, rotation, _ = (rest_inverse[bone_id] @ frame_local).decompose()
-                if previous is not None and rotation.dot(previous) < 0:
-                    rotation.negate()
-                previous = rotation
-                locations[frame] = location
-                quaternions[frame] = rotation
-
-            group = factory.new_group(bone.name)
-            for data_path, values in (("location", locations), ("rotation_quaternion", quaternions)):
-                for index in range(values.shape[1]):
-                    curve = factory.new_fcurve(f'pose.bones["{bone.name}"].{data_path}', index, group)
-                    curve.keyframe_points.add(frame_count)
-                    curve.keyframe_points.foreach_set("co_ui", np.column_stack((frames, values[:, index])).ravel())
-                    curve.keyframe_points.foreach_set("interpolation", np.ones(frame_count, np.int32))
-                    curve.update()
+    import_goldsrc_animations(armature, [bone.name for bone in bones], sequences())

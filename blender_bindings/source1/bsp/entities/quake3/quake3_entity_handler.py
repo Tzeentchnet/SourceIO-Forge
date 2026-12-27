@@ -21,6 +21,7 @@ from ......library.source1.bsp.lumps.surf_edge_lump import Quake3IndicesLump
 from ......library.source1.bsp.lumps.texture_lump import Quake3TextureInfoLump
 from ......library.source1.bsp.lumps.vertex_lump import Quake3VertexLump
 from ......library.utils import SOURCE1_HAMMER_UNIT_TO_METERS, path_stem
+from ......library.utils.math_utilities import ensure_f32
 
 
 # This file uses a more precise value for the <= than other games, not sure if intentional.
@@ -29,15 +30,13 @@ def _srgb_to_linear(x, in_range=255):
     Per-element sRGB->Linear 0..1.
 
         Args:
-        color: NumPy array of SRGB values
+        x: NumPy array of SRGB values
         in_range: Maximum value in input (255 for uint8, 1.0 for float)
 
     Returns:
         Linear space image with same shape as input
     """
-    color = ensure_f32(color)
-    # Normalize to 0-1 range
-    color /= in_range
+    color = ensure_f32(x) / in_range
 
     # Apply SRGB to linear conversion
     a = color <= 0.0404482362771082

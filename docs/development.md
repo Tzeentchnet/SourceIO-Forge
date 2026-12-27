@@ -198,5 +198,5 @@ Blender features:
 - [`TODO.md`](../TODO.md) is the canonical improvement backlog.
 - [`plan.md`](../plan.md) contains validation baselines, installed-game
   evidence, and performance measurements.
-- [`AUDIT.md`](../AUDIT.md) records the completed import-speed and
-  material-correctness audit plus remaining proposals.
+- [`AUDIT.md`](../AUDIT.md) records the December 2026 audit: the defects fixed,
+  the open findings behind the backlog, and the upstream review.
